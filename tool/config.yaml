@@ -1,0 +1,65 @@
+# Weekly growth spend planner: ads budget and first-order discounts: settings.
+# Every rule and threshold the tool uses is here or in tool/logic.py.
+# Change a value, save the file, and rerun the app. thresholds.md explains each default.
+
+# ---------------------------------------------------------------------------------------------
+# Experiment (Part 2 test)
+# ---------------------------------------------------------------------------------------------
+experiment_status: not_started      # not_started | running | read_out
+experiment_schedule: ../outputs/part2/p19w_schedule_by_week.csv   # week x market arm; used when running, and for the pre-test hold
+pretest_hold_from: 2026-09-14       # first Part 2 pre-period week; tiers held at 25% each from here to the last test week. null = no hold.
+                                   # Part 2 says "mid-Sep to mid-Dec 2026"; the exact Monday is an ASSUMPTION (earliest reading, to be safe)
+guardrail_thresholds: ../outputs/part2/p16_guardrail_calibration.csv
+test_owner: null                    # name of the Part 2 test owner (shown in the ads advice); a pre-launch prerequisite
+extension_triggered: unknown        # unknown | yes | no (bare yes/no is fine): set after the 31 Mar 2027 interim; extension blocks cut ads only if yes
+guardrail_resumed: {}               # market: YYYY-MM-DD. A guardrail stop stays in force until a resume date is set here (the readout still counts it)
+e3_margin: -0.50                    # EUR per signup: E3 non-inferiority margin for paid 30% vs 15% (Part 2)
+experiment_results:                 # fill in after the test reads out; leave blank before
+  E1_low: null                      # ad spend removed per lost paid activation, interval low (EUR)
+  E1_high: null                     # interval high (EUR)
+  D_low: null                       # net value D(V) interval low, EUR per market-week, at the V below
+  D_high: null                      # net value D(V) interval high
+  E2_estimate: null                 # 30-day CP change per cut market-week (EUR)
+  tested_cut_share: 0.35            # the cut the test ran (share of planned ad budget)
+  E3_cp_low: null                   # paid 30% minus 15%, 30-day CP per signup (EUR): interval low (one-sided 95%)
+  E3_cp_high: null                  # interval high
+  E3_act_low_pp: null               # paid 30% minus 15% 14-day activation, interval low (percentage points)
+
+# ---------------------------------------------------------------------------------------------
+# Business inputs (ASSUMPTIONS until confirmed)
+# ---------------------------------------------------------------------------------------------
+V: null                             # EUR value of an activated user after day 30 (finance). Blank = 30-day only
+tier_assignment_random: unknown     # unknown | yes | no. Organic tier changes are scenarios unless "yes"
+
+# ---------------------------------------------------------------------------------------------
+# Data handling
+# ---------------------------------------------------------------------------------------------
+as_of: today                        # run date for maturity; "today" or YYYY-MM-DD (tests set a date)
+data_lag_days: 3                    # days from window close to data landing (ASSUMPTION)
+maturity_days_30d: 30               # CP, repeat and GMV are 30-day metrics
+maturity_days_14d: 14               # activation is a 14-day metric
+
+# ---------------------------------------------------------------------------------------------
+# Thresholds (see thresholds.md for the reason behind each default)
+# ---------------------------------------------------------------------------------------------
+window_weeks: 8                     # trailing mature weeks used for metrics
+window_warn_below: 12               # warn: fewer weeks than this makes intervals crude
+min_mature_weeks: 8                 # N: withhold if fewer mature weeks than this
+best_tier_flip_max: 0.20            # X: withhold if the best tier changes in more than this share of resamples
+bootstrap_resamples: 1000
+bootstrap_seed: 20261201
+ci_level: 0.95                      # interval for the CP-per-signup gap between best and runner-up tier
+outlier_robust_z: 4.0               # K: latest mature week more than K robust z from trailing median
+outlier_trailing_weeks: 8
+stability_runs: 2                   # a change is "supported" only if it held in this many recorded runs on different data weeks
+tier_integrity_ratio: 0.5           # tier flagged if it is this much closer to an adjacent tier than to its own level
+tier_integrity_weeks: 2             # ... for at least this many consecutive weeks
+tier_integrity_baseline_min: 4      # weeks of own history needed before the check can fire
+cp_margin_tolerance: 0.1            # percentage points; cp_margin_30d_pct recompute tolerance
+gross_margin_sd_max: 0.03           # CP-is-net check: (CP + spends) / GMV per market should be stable
+prorata_tolerance: 0.01             # ad cost per signup may differ by at most 1% across tiers in a market-week
+part1_marginal_cost_per_paid_activation: 65   # EUR, Part 1 pooled estimate (observational), shown in scenarios
+v_breakeven_cap: 100                # EUR. With V not set, a tier change whose ranking flips at a V at or below this is only a scenario.
+                                   # 100 = the highest V the Part 2 power analysis considered (ASSUMPTION until finance gives V)
+guardrail_tier: 0.30                # the tier the Part 2 guardrails watch (paid 30% arm)
+restatement_use: null               # null = block on restatements; "latest" or "earliest" once the user has chosen

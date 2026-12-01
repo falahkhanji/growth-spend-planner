@@ -1,0 +1,31 @@
+metric,market,mean,sd,threshold,threshold_cut_weeks
+paid30_disc_per_act,Market_A,6.4761,0.2432,7.2058,
+paid30_disc_per_act,Market_B,6.0311,0.2434,6.7612,
+paid30_disc_per_act,Market_C,7.471,0.2014,8.0752,
+paid30_disc_per_act,Market_D,7.2057,0.2077,7.8287,
+paid30_disc_per_act,historical false-trigger rate,,,0.0,
+paid30_gmv_per_act,Market_A,39.8642,2.3471,32.8229,
+paid30_gmv_per_act,Market_B,38.4076,2.9998,29.4082,
+paid30_gmv_per_act,Market_C,47.8919,1.3301,43.9015,
+paid30_gmv_per_act,Market_D,44.9546,2.8635,36.3641,
+paid30_gmv_per_act,historical false-trigger rate,,,0.0,
+paid30_repeat_rate,Market_A,0.414,0.0276,0.3311,
+paid30_repeat_rate,Market_B,0.4165,0.0316,0.3218,
+paid30_repeat_rate,Market_C,0.4183,0.0201,0.3581,
+paid30_repeat_rate,Market_D,0.4223,0.0381,0.3079,
+paid30_repeat_rate,historical false-trigger rate,,,0.0,
+total_act,Market_A,10557.125,330.2083,9566.5,
+total_act,Market_B,7584.75,242.2683,6857.9451,
+total_act,Market_C,9995.125,348.8604,8948.5439,
+total_act,Market_D,6498.125,166.0942,5999.8425,
+total_act,historical false-trigger rate,,,0.0,
+cp_margin,Market_A,0.0102,0.0483,-0.1348,
+cp_margin,Market_B,-0.0182,0.0366,-0.1282,
+cp_margin,Market_C,0.0035,0.0186,-0.0522,
+cp_margin,Market_D,0.0224,0.0412,-0.1011,
+cp_margin,historical false-trigger rate,,,0.0,
+total_signups,Market_A,18288.375,719.6404,15409.8135,14641.0332
+total_signups,Market_B,13447.875,446.02,11663.795,11139.0776
+total_signups,Market_C,17051.25,536.6248,14904.7507,14348.16
+total_signups,Market_D,11447.875,68.2337,11174.9402,10614.3679
+total_signups,historical false-trigger rate,,,0.0139,
