@@ -62,6 +62,20 @@ Required columns:
 
 `cp_margin_30d_pct` is optional; if present, it is checked. New markets, channels or tiers appear automatically.
 
+## How recommendations are made
+
+- **Discount tier (per market and channel):**
+  - Over the last 8 complete weeks, each tier is scored on pooled 30-day CP per signup, plus repeat customers per signup × their value after day 30.
+  - The best tier is recommended only if all of these hold: it wins in at least 80% of week-resampled versions; it beats the runner-up by a clear margin; and no check failed for that market and channel.
+  - The recommended step moves half of the other tiers' signups to the best tier.
+- **Ads budget (per market):**
+  - The tool estimates how one extra euro of weekly ads changes 30-day CP and paid and net activations. It pools markets, with market fixed effects and trends.
+  - A 20% and a 35% cut are sized from that estimate, together with the value of an activated user above which a cut stops paying off.
+- **This week's instruction** follows the Paid ads switchback test:
+  - in its pre-period, budgets stay at plan and tiers are held at 25% each;
+  - while it runs, its schedule and guardrail stops apply;
+  - after the readout, its decision rules apply.
+
 ## When it won't advise
 
 Every run checks:
