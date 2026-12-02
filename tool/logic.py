@@ -34,7 +34,7 @@ CP_MARGIN_COL = "cp_margin_30d_pct"          # optional; checked if present
 
 ADS_CAVEAT = ("Ads advice rests on 30-day CP and on week-to-week variation in each market's ad spend only (observational: "
               "ad spend was never randomised). Ad efficiency by discount tier is not observable (ad spend is split pro rata "
-              "across tiers). Organic has no ad spend, so each market has one ads row.")
+              "across tiers).")
 LOADED_COST_NOTE = ("Ad spend is split pro rata across tiers, so tier differences in fully loaded cost come only "
                     "from activation rates, not from ad efficiency.")
 
