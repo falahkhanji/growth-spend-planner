@@ -62,7 +62,7 @@ with st.sidebar:
     st.write(f"**V (after-day-30 value):** {cfg['V'] if cfg['V'] is not None else 'not set → 30-day only'}")
     st.write(f"**Tier assignment random:** {cfg['tier_assignment_random']}")
     with st.expander("All settings"):
-        st.json({k: v for k, v in cfg.items()})
+        st.json({k: v for k, v in cfg.items() if not str(k).startswith("_")})
     st.caption("Edit tool/config.yaml to change these, then rerun.")
 
 # ---------------- 1. what to do this week (top) ----------------

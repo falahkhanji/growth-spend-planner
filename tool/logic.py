@@ -78,13 +78,15 @@ def pays_off(d_cp, d_act) -> str:
     return "does not pay off at any value of an activated user"
 
 
-def hold_cost(d_cp, d_act, Vs) -> str:
-    """What holding (not making a change worth d_cp of 30-day CP and d_act activations a week) costs, in plain words."""
+def hold_cost(d_cp, d_act, Vs, unit="activations", vals=None, net_of="activations") -> str:
+    """What holding (not making a change worth d_cp of 30-day CP and d_act activations, or repeaters, a week) costs, in plain
+    words. vals: (label, EUR per unit) pairs for the net; default V = v per activation for each v in Vs."""
     cp = f"gives up {eur(abs(d_cp))} of 30-day CP" if d_cp >= 0 else f"avoids losing {eur(abs(d_cp))} of 30-day CP"
-    act = (f"keeps {abs(d_act):,.0f} activations the change would lose" if d_act < 0
-           else f"gives up {abs(d_act):,.0f} activations the change would add")
-    net = "; ".join(f"at V = {v:g} {'costs' if d_cp + v * d_act >= 0 else 'gains'} {eur(abs(d_cp + v * d_act))}" for v in Vs)
-    return f" Holding {cp} a week and {act}, if this leaning is right" + (f"; net of activations, holding {net} a week." if net else ".")
+    act = (f"keeps {abs(d_act):,.0f} {unit} the change would lose" if d_act < 0
+           else f"gives up {abs(d_act):,.0f} {unit} the change would add")
+    vals = vals if vals is not None else [(f"V = {v:g}", v) for v in Vs]
+    net = "; ".join(f"at {lab} {'costs' if d_cp + v * d_act >= 0 else 'gains'} {eur(abs(d_cp + v * d_act))}" for lab, v in vals)
+    return f" Holding {cp} a week and {act}, if this leaning is right" + (f"; net of {net_of}, holding {net} a week." if net else ".")
 
 
 # =============================================================================================
@@ -518,10 +520,55 @@ def pooled(g: pd.DataFrame, V=None) -> pd.Series:
         "fully_loaded_cost_per_activated": (s.activation_spend + s.perf_ad_spend) / s.activated_users_14d,
         "cp_per_signup": s.contribution_profit_30d / s.signups,
         "discount_per_signup": s.activation_spend / s.signups,
+        "repeaters_per_signup": s.repeat_users_30d / s.signups,
     })
     if V is not None:
         out["value_per_signup"] = out.cp_per_signup + V * out.activation_rate
     return out
+
+
+def value_model(df: pd.DataFrame, cfg) -> pd.DataFrame | None:
+    """Value after day 30, on repeaters (users with 2+ orders in their first 30 days), per market x channel.
+    From the file (all complete weeks): split 30-day GMV into a one-order user's (a) and a repeater's (b) by least squares,
+    gmv_30d = a x one-order users + b x repeaters (rows differ in their mix because tiers move the repeat rate); the margin
+    rate before growth spend, (CP + discounts + ads) / GMV; so the monthly margin of an engaged customer is between
+    m_low = (b - a) x rate (repeat orders only) and m_high = b x rate (all month-1 orders), central m_mid.
+    ASSUMPTION: L = engaged_months_after_day30, the months an engaged customer keeps ordering at that pace after day 30
+    (benchmarked on published retention, see outputs/part4/v08-v09). W = m_mid x L is the value after day 30 of one
+    repeater; V_est = repeat rate x W is the same per activated user. None when L isn't set (the tool then uses V)."""
+    L = cfg.get("engaged_months_after_day30")
+    if L in (None, "", False) or not len(df):
+        return None
+    L = float(L)
+    rng = [float(x) for x in (cfg.get("engaged_months_range") or [L, L])]
+    d = df[df.mature30]
+    rows = []
+    for (m, c), g in d.groupby(["market_id", "acquisition_channel"]):
+        X = np.column_stack([(g.activated_users_14d - g.repeat_users_30d).to_numpy(float), g.repeat_users_30d.to_numpy(float)])
+        if len(g) < 8 or np.linalg.matrix_rank(X) < 2:
+            continue
+        a, b = np.linalg.lstsq(X, g.gmv_30d.to_numpy(float), rcond=None)[0]
+        mm = d[d.market_id == m]
+        rate = (mm.contribution_profit_30d + mm.activation_spend + mm.perf_ad_spend).sum() / mm.gmv_30d.sum()
+        m_low, m_high = (b - a) * rate, b * rate
+        if not (m_low > 0 and a > 0):
+            continue
+        m_mid = (m_low + m_high) / 2
+        rows.append({"market_id": m, "acquisition_channel": c, "gmv_one_order_user": a, "gmv_repeater": b, "margin_rate": rate,
+                     "m_low": m_low, "m_high": m_high, "m_mid": m_mid,
+                     "repeat_rate": g.repeat_users_30d.sum() / g.activated_users_14d.sum(),
+                     "L": L, "L_low": rng[0], "L_high": rng[-1], "W": m_mid * L, "W_low": m_mid * rng[0], "W_high": m_mid * rng[-1]})
+    if not rows:
+        return None
+    v = pd.DataFrame(rows).set_index(["market_id", "acquisition_channel"])
+    v["V_est"] = v.repeat_rate * v.W
+    return v
+
+
+def _W(cfg, m, c, col="W"):
+    """Value after day 30 per repeater for market x channel from the run's value model (cfg['_value']), or None."""
+    v = cfg.get("_value")
+    return float(v.loc[(m, c), col]) if v is not None and (m, c) in v.index else None
 
 
 def cell_metrics(win: pd.DataFrame, cfg) -> pd.DataFrame:
@@ -529,6 +576,9 @@ def cell_metrics(win: pd.DataFrame, cfg) -> pd.DataFrame:
     rows = []
     for (m, c, t), g in win.groupby(["market_id", "acquisition_channel", "discount_depth_pct"]):
         r = pooled(g, V)
+        w_ = _W(cfg, m, c)
+        if w_ is not None:                  # value after day 30 on repeaters overrides V x activations
+            r["value_per_signup"] = r.cp_per_signup + w_ * r.repeaters_per_signup
         r["market_id"], r["acquisition_channel"], r["tier"] = m, c, t
         r["weeks_used"] = g.cohort_week.nunique()
         rows.append(r)
@@ -549,8 +599,8 @@ def cell_metrics(win: pd.DataFrame, cfg) -> pd.DataFrame:
             met.at[b, "marginal_cp_per_extra_eur_discount"] = d_cp / d_disc if d_disc > 0 else np.nan
     met["fully_loaded_cost_note"] = LOADED_COST_NOTE
     cols = ["market_id", "acquisition_channel", "tier", "weeks_used", "signups", "activation_rate", "repeat_rate",
-            "discount_cost_per_activated", "fully_loaded_cost_per_activated", "cp_per_signup"]
-    if V is not None:
+            "repeaters_per_signup", "discount_cost_per_activated", "fully_loaded_cost_per_activated", "cp_per_signup"]
+    if "value_per_signup" in met:
         cols.append("value_per_signup")
     cols += ["marginal_cost_per_incremental_activation", "marginal_cp_per_extra_eur_discount", "fully_loaded_cost_note"]
     return met[cols]
@@ -572,11 +622,15 @@ def tier_bootstrap(win: pd.DataFrame, cfg) -> pd.DataFrame:
         num_cp = g.pivot_table(index="cohort_week", columns="discount_depth_pct", values="contribution_profit_30d", aggfunc="sum").reindex(weeks)[tiers].fillna(0).to_numpy()
         num_act = g.pivot_table(index="cohort_week", columns="discount_depth_pct", values="activated_users_14d", aggfunc="sum").reindex(weeks)[tiers].fillna(0).to_numpy()
         den = g.pivot_table(index="cohort_week", columns="discount_depth_pct", values="signups", aggfunc="sum").reindex(weeks)[tiers].fillna(0).to_numpy()
+        num_rep = g.pivot_table(index="cohort_week", columns="discount_depth_pct", values="repeat_users_30d", aggfunc="sum").reindex(weeks)[tiers].fillna(0).to_numpy()
+        w_ = _W(cfg, m, c)
 
         def score(rows):
             s_cp, s_act, s_den = num_cp[rows].sum(0), num_act[rows].sum(0), den[rows].sum(0)
             v = s_cp / s_den
-            if V is not None:
+            if w_ is not None:
+                v = v + w_ * num_rep[rows].sum(0) / s_den
+            elif V is not None:
                 v = v + V * s_act / s_den
             return v
         point = score(np.arange(len(weeks)))
@@ -587,7 +641,8 @@ def tier_bootstrap(win: pd.DataFrame, cfg) -> pd.DataFrame:
         flip = float((sc.argmax(1) != best).mean())
         gap = sc[:, best] - sc[:, runner]
         lo, hi = np.quantile(gap, [(1 - lvl) / 2, 1 - (1 - lvl) / 2])
-        out.append({"market_id": m, "acquisition_channel": c, "metric": "value_per_signup" if V is not None else "cp_per_signup",
+        out.append({"market_id": m, "acquisition_channel": c,
+                    "metric": "value_per_signup" if (V is not None or w_ is not None) else "cp_per_signup",
                     "best_tier": tiers[best], "best_value": point[best], "runner_up_tier": tiers[runner],
                     "runner_up_value": point[runner], "gap": point[best] - point[runner], "gap_low": lo, "gap_high": hi,
                     "best_tier_flip_rate": flip, "weeks": len(weeks)})
@@ -622,14 +677,15 @@ def ads_evidence(df: pd.DataFrame, win: pd.DataFrame, cfg) -> tuple[pd.DataFrame
     if len(d):
         g = d.groupby(["market_id", "cohort_week"])
         mw = pd.DataFrame({"total_cp": g.contribution_profit_30d.sum(), "total_act": g.activated_users_14d.sum(),
-                           "ad": g.perf_ad_spend.sum()})
-        mw["paid_act"] = d[d.acquisition_channel.isin(paid)].groupby(["market_id", "cohort_week"]).activated_users_14d.sum()
-        mw = mw.fillna({"paid_act": 0}).reset_index()
+                           "total_rep": g.repeat_users_30d.sum(), "ad": g.perf_ad_spend.sum()})
+        pg = d[d.acquisition_channel.isin(paid)].groupby(["market_id", "cohort_week"])
+        mw["paid_act"], mw["paid_rep"] = pg.activated_users_14d.sum(), pg.repeat_users_30d.sum()
+        mw = mw.fillna({"paid_act": 0, "paid_rep": 0}).reset_index()
         if mw.cohort_week.nunique() >= 20 and mw.market_id.nunique() >= 2:
             try:
                 import statsmodels.formula.api as smf
                 mw["t"] = mw.groupby("market_id").cohort_week.rank()
-                for y in ("total_cp", "paid_act", "total_act"):
+                for y in ("total_cp", "paid_act", "total_act", "paid_rep", "total_rep"):
                     f = smf.ols(f"{y} ~ ad + C(market_id) + C(market_id):t", mw).fit(cov_type="HC1")
                     lo, hi = f.conf_int().loc["ad"]
                     pooled_est["slopes"][y] = (float(f.params["ad"]), float(lo), float(hi))
@@ -655,7 +711,9 @@ def ads_sizing(P: float, pe: dict, cfg) -> list:
     for s in cfg.get("ads_scenario_cuts") or [0.20, 0.35]:
         cut = float(s) * P
         out.append({"share": float(s), "cut": cut, "d_cp": -sl["total_cp"][0] * cut,
-                    "d_paid": -sl["paid_act"][0] * cut, "d_net": -sl["total_act"][0] * cut})
+                    "d_paid": -sl["paid_act"][0] * cut, "d_net": -sl["total_act"][0] * cut,
+                    "d_rep_paid": -sl["paid_rep"][0] * cut if "paid_rep" in sl else np.nan,
+                    "d_rep_net": -sl["total_rep"][0] * cut if "total_rep" in sl else np.nan})
     return out
 
 
@@ -877,7 +935,8 @@ def tier_step(met, m, c, best, cfg) -> dict | None:
     cur = b.signups / g.signups.sum()
     return {"step": step, "cur_share": cur, "new_share": cur + step * (1 - cur), "moved": float(moved.sum()),
             "d_cp": float(((b.cp_per_signup - o.cp_per_signup) * moved).sum()),
-            "d_act": float(((b.activation_rate - o.activation_rate) * moved).sum())}
+            "d_act": float(((b.activation_rate - o.activation_rate) * moved).sum()),
+            "d_rep": float(((b.repeaters_per_signup - o.repeaters_per_signup) * moved).sum()) if "repeaters_per_signup" in g else np.nan}
 
 
 def best_by_v(met, m, c, Vs) -> list:
@@ -886,6 +945,14 @@ def best_by_v(met, m, c, Vs) -> list:
     if g.empty:
         return []
     return [(v, float(g.tier.iloc[int(np.argmax((g.cp_per_signup + v * g.activation_rate).to_numpy()))])) for v in Vs]
+
+
+def best_by_L(met, m, c, m_month, Ls) -> list:
+    """The best tier at each engaged life L (months after day 30): highest 30-day CP per signup + m x L x repeaters per signup."""
+    g = met[(met.market_id == m) & (met.acquisition_channel == c)] if met is not None and len(met) else pd.DataFrame()
+    if g.empty or "repeaters_per_signup" not in g:
+        return []
+    return [(L, float(g.tier.iloc[int(np.argmax((g.cp_per_signup + m_month * L * g.repeaters_per_signup).to_numpy()))])) for L in Ls]
 
 
 def _returns_when(reasons) -> str:
@@ -934,13 +1001,18 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
     channels = sorted(df.acquisition_channel.unique())
     blocked_all = [c.name for c in checks if c.scope == "all" and c.status == "fail"]
     mature_weeks = df[df.mature30].groupby(["market_id", "acquisition_channel"]).cohort_week.nunique()
+    val = cfg.get("_value")
     v_label = "30-day only (V not set)" if V is None else f"includes V = EUR {V:g} per activated user after day 30"
+    if val is not None:
+        L0, Llo, Lhi = float(val.L.iloc[0]), float(val.L_low.iloc[0]), float(val.L_high.iloc[0])
+        v_label = (f"includes value after day 30 on repeaters: monthly margin from this file x {L0:g} engaged months "
+                   f"(ASSUMPTION, benchmarked; range {Llo:g}-{Lhi:g})")
     _vs = [float(v) for v in (cfg.get("V_scenarios") or []) if float(v) > 0]
-    if _vs:
+    if _vs and val is None:
         v_label += (f"; V = {' and '.join(f'{v:g}' for v in _vs)} in the sizing are scenario values (ASSUMPTION"
                     + (" until finance gives V)" if V is None else ")"))
     Vs = sorted({0.0, *[float(v) for v in (cfg.get("V_scenarios") or [])]} | ({float(V)} if V is not None else set()))
-    Vs_pos = [v for v in Vs if v > 0]
+    Vs_pos = [v for v in Vs if v > 0] if val is None else []
     stale = age is not None and age > cfg.get("max_data_age_weeks", 2)
     cap = float(cfg.get("v_breakeven_cap", 100))
     er = cfg.get("experiment_results") or {}
@@ -959,7 +1031,7 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
     guard_missing = status in ("running", "read_out") and bool(unchecked)
     blank = {"data_says": "-", "data_label": "-", "sizing": "-", "proposed_experiment": "-", "stability": "-",
              "size_cp_low": np.nan, "size_cp_high": np.nan, "size_net_act_low": np.nan, "size_net_act_high": np.nan,
-             "size_act": np.nan, "plan_eur": np.nan}
+             "size_act": np.nan, "size_rep": np.nan, "plan_eur": np.nan}
     try:
         hold_start = pd.Timestamp(cfg["pretest_hold_from"]) if cfg.get("pretest_hold_from") not in (None, False, "") else None
     except Exception:
@@ -1096,6 +1168,15 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
         sz = ads_sizing(P, pooled_est, cfg)
         sl = pooled_est.get("slopes") or {}
         why = ""
+        # repeater basis: the market's monthly margin of an engaged customer, weighted by repeaters across channels
+        vm = val.xs(m, level=0) if val is not None and m in val.index.get_level_values(0) else None
+        if vm is not None:
+            reps_ = df[df.mature30 & (df.market_id == m)].groupby("acquisition_channel").repeat_users_30d.sum().reindex(vm.index).fillna(0)
+            m_mkt = float((vm.m_mid * reps_).sum() / reps_.sum()) if reps_.sum() else float(vm.m_mid.mean())
+            Ls = (float(vm.L_low.iloc[0]), float(vm.L.iloc[0]), float(vm.L_high.iloc[0]))
+            rep_ok = bool(sz) and pd.notna(sz[0].get("d_rep_net"))
+        else:
+            m_mkt, Ls, rep_ok = None, None, False
         if reasons:
             says, lab, why = "no ads change indicated", WITHHELD, "validation: " + ", ".join(reasons)
         elif m not in ads_avg.index or pd.isna(P):
@@ -1107,7 +1188,10 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
         else:
             b, lo, hi = sl["total_cp"]
             s0, s1 = sz[0], sz[-1]
-            if hi < 0 and V is not None and s0["d_cp"] + V * s0["d_net"] <= 0:
+            if hi < 0 and rep_ok and s0["d_cp"] + m_mkt * Ls[1] * s0["d_rep_net"] <= 0:
+                says, lab = (f"keep planned budget: at {Ls[1]:g} engaged months the repeaters lost outweigh the 30-day CP gained",
+                             SCENARIO)
+            elif hi < 0 and not rep_ok and V is not None and s0["d_cp"] + V * s0["d_net"] <= 0:
                 says, lab = f"keep planned budget: at V = EUR {V:g} the activations lost outweigh the 30-day CP gained", SCENARIO
             elif hi < 0:
                 says = (f"cut ads {s0['share']:.0%}-{s1['share']:.0%} of planned budget "
@@ -1150,6 +1234,19 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
                       + (f" Net value of the {s0['share']:.0%} cut " + "; ".join(
                           f"at V = {v:g}: {seur(s0['d_cp'] + v * s0['d_net'])} ({seur(s0['d_cp'] + v * s0['d_paid'])} with no win-back)"
                           for v in Vs_pos) + "." if Vs_pos else ""))
+            if rep_ok:
+                def _months(d_cp, d_rep):
+                    if d_cp > 0 and d_rep < 0:
+                        return f"less than {d_cp / (-d_rep * m_mkt):.1f} months"
+                    return "any engaged life" if d_cp >= 0 and d_rep >= 0 else "no engaged life"
+                sizing += (f" On repeaters (value after day 30): the {s0['share']:.0%} cut changes repeaters by {s0['d_rep_net']:+,.0f} "
+                           f"net ({s0['d_rep_paid']:+,.0f} with no organic win-back) a week, so it pays off if engaged customers "
+                           f"keep ordering for {_months(s0['d_cp'], s0['d_rep_net'])} after day 30 "
+                           f"({_months(s0['d_cp'], s0['d_rep_paid'])} with no win-back); net value "
+                           + "; ".join(f"at L = {L_:g} months: {seur(s0['d_cp'] + m_mkt * L_ * s0['d_rep_net'])} "
+                                       f"({seur(s0['d_cp'] + m_mkt * L_ * s0['d_rep_paid'])} with no win-back)" for L_ in Ls) + "."
+                           + (" The net-repeater effect's sign is not established (its interval includes zero)."
+                              if "total_rep" in sl and sl["total_rep"][1] <= 0 <= sl["total_rep"][2] else ""))
         assumptions = "; ".join(x for x in [
             None if from_cfg else f"ASSUMPTION: planned budget = average weekly paid ad spend over {win_txt} "
                                   "(enter the real plan as planned_budget in tool/config.yaml)",
@@ -1157,6 +1254,8 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
              if sz else None),
             ("ASSUMPTION: net activations include organic signups won back when ads are cut (observational); "
              "the no-win-back case counts paid losses only" if sz else None),
+            (f"ASSUMPTION: value after day 30 = repeaters x monthly margin EUR {m_mkt:.1f} (measured in this file) x engaged months "
+             f"{Ls[0]:g} / {Ls[1]:g} / {Ls[2]:g} (benchmarked on published retention)" if rep_ok else None),
             ADS_CAVEAT] if x)
         plan_txt = (f"{eur(P)} for the week of {week.date()}" + ("" if from_cfg else " (assumed plan: see assumptions)")
                     if pd.notna(P) else f"planned budget for the week of {week.date()}")
@@ -1172,7 +1271,12 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
                            "if this leaning is right" + ("; net of activations, waiting costs " + "; ".join(
                                f"{seur(s0['d_cp'] + v * s0['d_net'])} to {seur(s1['d_cp'] + v * s1['d_net'])} at V = {v:g} "
                                f"({seur(s0['d_cp'] + v * s0['d_paid'])} to {seur(s1['d_cp'] + v * s1['d_paid'])} with no win-back)"
-                               for v in Vs_pos) if Vs_pos else "") + " a week.")
+                               for v in Vs_pos) if Vs_pos else "")
+                           + ("; net of value after day 30, waiting costs " + "; ".join(
+                               f"{seur(s0['d_cp'] + m_mkt * L_ * s0['d_rep_net'])} to {seur(s1['d_cp'] + m_mkt * L_ * s1['d_rep_net'])} "
+                               f"at L = {L_:g} months ({seur(s0['d_cp'] + m_mkt * L_ * s0['d_rep_paid'])} to "
+                               f"{seur(s1['d_cp'] + m_mkt * L_ * s1['d_rep_paid'])} with no win-back)" for L_ in Ls) if rep_ok else "")
+                           + " a week.")
         elif is_cut:
             action, conf = "proposed experiment", SCENARIO
             target = f"keep {plan_txt}; validate the cut with the {name} ({start_txt})"
@@ -1251,7 +1355,20 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
                              "rule_applied": "withheld: " + "; ".join(withhold)})
                 continue
             best = float(r.best_tier)
+            vrow = val.loc[(m, c)] if val is not None and (m, c) in val.index else None
             be = v_breakeven(met, m, c, best) if V is None and r.metric == "cp_per_signup" else None
+            lsw = None
+            if vrow is not None:                       # repeater basis: rank by engaged life L instead of V
+                byL = best_by_L(met, m, c, vrow.m_mid, [0.0, vrow.L_low, vrow.L, vrow.L_high])
+                rank_txt = ("best tier by engaged months after day 30 (L): "
+                            + ", ".join(f"L = {L_:g}: {t_:.0%}" for L_, t_ in byL)) if byL else rank_txt
+                alt = [t_ for L_, t_ in byL[1:] if round(t_, 4) != round(best, 4)]
+                if alt:
+                    g_ = met[(met.market_id == m) & (met.acquisition_channel == c)].set_index(met.tier.round(4))
+                    bt, at = g_.loc[round(best, 4)], g_.loc[round(alt[0], 4)]
+                    dr = at.repeaters_per_signup - bt.repeaters_per_signup
+                    lsw = {"tier": alt[0], "L": (bt.cp_per_signup - at.cp_per_signup) / (vrow.m_mid * dr) if dr else np.nan,
+                           "more": dr > 0}
             be_txt = (f"; activation {be['a_best']:.1%} vs {be['a_run']:.1%} at {be['tier']:.0%}: {be['tier']:.0%} is better if an "
                       f"activated user is worth more than EUR {be['v']:.0f} after day 30" if be else "")
             ev = (f"{r.metric}: {best:.0%} {r.best_value:.2f} vs {r.runner_up_tier:.0%} {r.runner_up_value:.2f} EUR{be_txt}"
@@ -1264,6 +1381,16 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
                 notes.append(f"ASSUMPTION (unconfirmed): tiers are assigned at random. If not, {c.lower()} tier differences may come "
                              "from how tiers are targeted. Ask ops" + (f" (the {name} randomises tiers, which removes this doubt)"
                                                                      if c in paid else ""))
+            if vrow is not None:
+                be = None
+                notes.append(f"ASSUMPTION: value after day 30 = repeaters x EUR {vrow.W:,.0f} (monthly margin EUR {vrow.m_mid:.1f} "
+                             f"of an engaged customer, measured in this file, x {vrow.L:g} engaged months, benchmarked on "
+                             f"published retention; range {vrow.L_low:g}-{vrow.L_high:g} months)")
+                if lsw is not None:
+                    lab = SCENARIO
+                    notes.append(f"depends on engaged life: the {lsw['tier']:.0%} tier wins if engaged customers keep ordering "
+                                 f"for {'more' if lsw['more'] else 'less'} than {lsw['L']:.1f} months after day 30 (inside the "
+                                 f"{vrow.L_low:g}-{vrow.L_high:g} month range)")
             if be and be["v"] <= cap:
                 lab = SCENARIO
                 notes.append(f"depends on V (not set): the {be['tier']:.0%} tier wins if an activated user is worth more "
@@ -1271,7 +1398,8 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
             if V is not None:
                 notes.append(f"ASSUMPTION: V = EUR {V:g} per activated user after day 30 (from finance)")
             notes.append("ASSUMPTION: signups moved to the tier behave like its past signups (tier assigned after signup); "
-                         + ("30-day horizon" if V is None else "30-day CP plus V"))
+                         + ("30-day CP plus value on repeaters" if vrow is not None else "30-day horizon" if V is None
+                            else "30-day CP plus V"))
             says = f"move signups toward the {best:.0%} tier"
             stab_txt, agrees = stability(("discount tier", m, c), says)
             if not agrees and lab == SUPPORTED:
@@ -1281,13 +1409,17 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
             if stp:
                 sizing = (f"Moving {stp['step']:.0%} of each other tier's signups to {best:.0%} ({stp['moved']:,.0f} signups a week; "
                           f"{best:.0%} goes from {stp['cur_share']:.0%} to {stp['new_share']:.0%} of signups): {seur(stp['d_cp'])} "
-                          f"30-day CP and {stp['d_act']:+,.0f} activations a week"
+                          f"30-day CP, {stp['d_act']:+,.0f} activations and {stp['d_rep']:+,.0f} repeaters a week"
                           + ("; net value " + "; ".join(f"at V = {v:g}: {seur(stp['d_cp'] + v * stp['d_act'])}" for v in Vs_pos)
-                             if Vs_pos else "") + ".")
+                             if Vs_pos else "")
+                          + ("; with value after day 30 " + "; ".join(
+                              f"at L = {L_:g} months: {seur(stp['d_cp'] + vrow.m_mid * L_ * stp['d_rep'])}"
+                              for L_ in (vrow.L_low, vrow.L, vrow.L_high)) if vrow is not None else "") + ".")
             change_target = ((f"raise the {best:.0%} tier to {stp['new_share']:.0%} of signups by moving {stp['step']:.0%} of each "
                               "other tier's signups to it" if stp else f"move signups toward the {best:.0%} tier")
                              + "; keep the rest as a comparison; re-check in each weekly run and revert if the tool stops supporting it")
-            contenders = {round(best, 2)} | ({round(float(be["tier"]), 2)} if be else set())
+            contenders = ({round(best, 2)} | ({round(float(be["tier"]), 2)} if be else set())
+                          | ({round(float(lsw["tier"]), 2)} if lsw else set()))
             if status == "read_out" and c not in paid:
                 proposed = (f"read the {name}'s organic tier arm (organic signups randomised 25% per tier"
                             + (f", {first_test.date()} to {last_test.date()}" if first_test is not None else "")
@@ -1305,10 +1437,14 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
             row = {**base, "evidence": ev, "comparison": f"best vs runner-up tier, last {int(r.weeks)} mature weeks",
                    "uncertainty": unc, "labels": v_label, "data_says": says, "data_label": lab, "sizing": sizing,
                    "proposed_experiment": proposed, "stability": stab_txt,
-                   "size_cp_low": stp["d_cp"] if stp else np.nan, "size_act": stp["d_act"] if stp else np.nan}
+                   "size_cp_low": stp["d_cp"] if stp else np.nan, "size_act": stp["d_act"] if stp else np.nan,
+                   "size_rep": stp["d_rep"] if stp else np.nan}
             if hold is not None:
                 if stp:
-                    row["sizing"] += hold_cost(stp["d_cp"], stp["d_act"], Vs_pos)
+                    row["sizing"] += (hold_cost(stp["d_cp"], stp["d_rep"], [], unit="repeaters",
+                                                vals=[(f"L = {L_:g} months", vrow.m_mid * L_) for L_ in (vrow.L_low, vrow.L, vrow.L_high)],
+                                                net_of="value after day 30")
+                                      if vrow is not None else hold_cost(stp["d_cp"], stp["d_act"], Vs_pos))
                 rows.append({**row, "action": hold_action(cfg),
                              "target": "keep (or restore) the 25% per tier split " + (f"until the {name} ends (test weeks {hold['first'].date()} "
                                        f"to {hold['last'].date()})" if hold["last"] is not None
@@ -1348,7 +1484,8 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
                 else:
                     tgt = f"keep the current tier mix; ask ops whether tiers are assigned at random; if yes, test organic {best:.0%} in a randomised tier test"
                 why_s = [w for w, ok in (("tier assignment is confirmed random", cfg.get("tier_assignment_random") != "yes"),
-                                         ("V is known", bool(be and be["v"] <= cap))) if ok]
+                                         ("V is known", bool(be and be["v"] <= cap)),
+                                         ("engaged life is known", lsw is not None)) if ok]
                 rows.append({**row, "action": "proposed experiment", "target": tgt, "assumptions": "; ".join(notes),
                              "confidence": SCENARIO, "rule_applied": "tier rule: clear winner, but a scenario until "
                              + " and ".join(why_s or ["validated"]) + ("" if agrees else "; not yet stable in the back-test")})
@@ -1452,8 +1589,9 @@ def action_summary(res, cfg) -> dict:
             says.append(f"Ads, {'all markets' if len(a_cut) == len(ads) else 'markets ' + names(a_cut.market_id)}: "
                         f"{_say_key(a_cut.data_says.iloc[0])} ({a_cut.data_label.iloc[0]}). Illustrative size across these markets "
                         f"(observational central estimates, not a forecast): a {sh[0]} cut {seur(lo)} 30-day CP and {nlo:+,.0f} net "
-                        f"activations a week; a {sh[-1]} cut {seur(hi)} and {nhi:+,.0f}. Per-market sizes, the break-even V and "
-                        "the no-win-back case are in the ads table.")
+                        f"activations a week; a {sh[-1]} cut {seur(hi)} and {nhi:+,.0f}. Per-market sizes, the break-even "
+                        + ("engaged life" if cfg.get("_value") is not None else "V")
+                        + " and the no-win-back case are in the ads table.")
         for (s, lab), gg in ads[~ads.index.isin(a_cut.index)].groupby(["data_says", "data_label"], sort=False):
             if s != "-":
                 says.append(f"Ads, {'all markets' if len(gg) == len(ads) else 'markets ' + names(gg.market_id)}: {s} ({lab}).")
@@ -1462,7 +1600,9 @@ def action_summary(res, cfg) -> dict:
             if len(gg):
                 says.append(f"Tiers, {lab}: " + "; ".join(
                     f"{short_cell(r.market_id, r.acquisition_channel)} → {r.data_says.replace('move signups toward the ', '')}"
-                    + (f" ({seur(r.size_cp_low)} 30-day CP, {r.size_act:+,.0f} activations a week)"
+                    + ((f" ({seur(r.size_cp_low)} 30-day CP, {r.size_rep:+,.0f} repeaters a week)"
+                        if cfg.get("_value") is not None and pd.notna(getattr(r, "size_rep", np.nan)) else
+                        f" ({seur(r.size_cp_low)} 30-day CP, {r.size_act:+,.0f} activations a week)")
                        if pd.notna(getattr(r, "size_cp_low", np.nan)) else "")
                     + (", not yet stable" if str(getattr(r, "stability", "")).startswith(("changed", "not enough")) else "")
                     for r in gg.itertuples()) + ".")
@@ -1472,7 +1612,16 @@ def action_summary(res, cfg) -> dict:
     # open inputs that unlock advice (from the settings, not the data)
     sch = load_schedule(cfg)
     sched_first, sched_last = (sch.week.min(), sch.week.max()) if sch is not None else (None, None)
-    if cfg.get("V") is None:
+    vv = cfg.get("_value")
+    if cfg.get("V") is None and vv is not None:
+        ve = vv.groupby(level=1).apply(lambda g: (g.V_est * g.repeat_rate).sum() / g.repeat_rate.sum())
+        ask.append(f"Value after day 30 is estimated, not measured: monthly margin of an engaged customer from this file x "
+                   f"{float(vv.L.iloc[0]):g} engaged months (ASSUMPTION, benchmarked on published retention; range "
+                   f"{float(vv.L_low.iloc[0]):g}-{float(vv.L_high.iloc[0]):g}). That is about "
+                   + ", ".join(f"EUR {v:,.0f} per {c.lower()} activated user" for c, v in ve.items())
+                   + ". Replace engaged_months_after_day30 with your own retention data when you have it; rows that flip "
+                   "inside the range are labelled scenarios.")
+    elif cfg.get("V") is None:
         ask.append("Ask finance for V, the value of an activated user after day 30, before the readout: the test's go/no-go "
                    "measure D(V) depends on it." if cfg.get("experiment_status") == "running" else
                    "Ask finance for V, the value of an activated user after day 30. Paid tier choices and whether an ads cut "
@@ -1634,6 +1783,7 @@ def run_pipeline(sources, cfg, state_dir, save_history=True, run_label=None) -> 
     if hold is not None and not hold["schedule_found"]:
         warnings.append(f"Experiment schedule not found or unreadable ({cfg.get('experiment_schedule')}): tiers are held for the "
                         f"{exp_name(cfg)} from {hold['from'].date()} with no end date. Fix experiment_schedule in tool/config.yaml.")
+    cfg["_value"] = value_model(df, cfg)       # value after day 30 on repeaters (None when engaged life isn't set)
     met = cell_metrics(win, cfg)
     boot = tier_bootstrap(win, cfg)
     ads_avg, pooled_est = ads_evidence(df, win, cfg)
@@ -1666,6 +1816,7 @@ def run_pipeline(sources, cfg, state_dir, save_history=True, run_label=None) -> 
     recs = recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=backtest, age=art.get("data_age_weeks"))
     recs = apply_stability(recs, state_dir, cfg, save=save_history, run_label=run_label,
                            data_week=df.cohort_week.max() if len(df) else None)
+    art["value_model"] = cfg.get("_value")
     return Result(df, rep, checks, art, met, boot, ads_avg, pooled_est, guard, recs, warnings)
 
 
@@ -1679,6 +1830,7 @@ def export_table(res: Result, cfg) -> pd.DataFrame:
     out["config_experiment"] = f"{exp_name(cfg)} ({cfg.get('experiment_id') or '-'})"
     first = ["level", "market_id", "acquisition_channel", "data_says", "data_label", "action", "target", "confidence", "sizing",
              "evidence", "comparison", "uncertainty", "assumptions", "proposed_experiment", "labels", "rule_applied", "stability",
-             "changed_since_last_run", "plan_eur", "size_cp_low", "size_cp_high", "size_net_act_low", "size_net_act_high", "size_act"]
+             "changed_since_last_run", "plan_eur", "size_cp_low", "size_cp_high", "size_net_act_low", "size_net_act_high", "size_act",
+             "size_rep"]
     out = out.reindex(columns=first + [c for c in out.columns if c not in first])
     return out

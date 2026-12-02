@@ -30,7 +30,14 @@ experiment_results:                 # fill in after the test reads out; leave bl
 # ---------------------------------------------------------------------------------------------
 # Business inputs (ASSUMPTIONS until confirmed)
 # ---------------------------------------------------------------------------------------------
-V: null                             # EUR value of an activated user after day 30 (finance). Blank = 30-day only
+V: null                             # EUR value of an activated user after day 30, if known. Blank = estimated from the file (below)
+engaged_months_after_day30: 6.2     # L: months an engaged customer (2+ orders in the first 30 days) keeps ordering after day 30.
+                                   # ASSUMPTION, benchmarked: Bloomberg Second Measure (15 Apr 2024) DashPass cohort retention of
+                                   # 69% / 36% / 28% at 1 / 6 / 12 months gives ~6.2 engaged months over months 2-12 (see
+                                   # outputs/part4/v08-v09). With L set, the tool values tiers and ads on repeaters: monthly
+                                   # margin of an engaged customer, measured from the file each run, x L. null = use V instead.
+engaged_months_range: [3.1, 9.9]    # low / high L: half the central case / the same curve over 24 months. A choice that flips
+                                   # inside this range is labelled a scenario
 V_scenarios: [25, 50]               # values of V every row is also sized at, so the trade-off is visible before finance gives V
 tier_assignment_random: unknown     # unknown | yes | no. Organic tier changes are scenarios unless "yes"
 planned_budget: {}                  # market: EUR per week, e.g. {Market_A: 60000}. A market left out uses its average weekly

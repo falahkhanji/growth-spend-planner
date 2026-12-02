@@ -78,15 +78,25 @@ A status line sits at the top of the page: green if every check passed, yellow l
 
 ## How each recommendation is made
 
+**Value after day 30 (on repeaters).** The file stops at day 30, so the tool estimates what comes after, with one stated assumption:
+- **From the file, every run:**
+  - The margin on GMV before discounts and ads: (CP + discounts + ads) ÷ GMV, 33–39% by market.
+  - A split of 30-day GMV between one-order users and repeaters (users with 2+ orders), by least squares. This works because tiers move the repeat rate from about 20% to 55%.
+  - The monthly margin of an engaged customer, between EUR 18 (repeat orders only) and EUR 26 (all month-1 orders). The tool uses the midpoint, about EUR 22.
+- **ASSUMPTION:** an engaged customer keeps ordering for **6.2 months after day 30** (`engaged_months_after_day30`; range 3.1–9.9, `engaged_months_range`). This comes from published retention data: Bloomberg Second Measure's DashPass cohort, still subscribed at 69% after 1 month, 36% after 6 and 28% after 12. The sources and arithmetic are in the take-home's `outputs/part4/v08`–`v09` (not in this repo).
+- **The result:** value after day 30 ≈ EUR 140 per repeater, or about EUR 45 per paid and EUR 53 per organic activated user.
+- **Why repeaters, not activations.** Deeper discounts add activated users who repeat *less*: organic repeaters per signup fall from 0.32 at 15% to 0.13 at 60%. Valuing every activation at the same V would reward deep discounts for users who don't stay.
+- **Turning it off.** Set `engaged_months_after_day30: null` and the tool uses V per activation instead (as in the test's D(V)).
+
 **What the data says, for a discount tier** (one per market and channel):
-- **How the best tier is chosen.** Over the last 8 complete weeks, the tool compares 30-day CP per signup for each tier (pooled: sum of CP ÷ sum of signups). If V is set (see Settings), it compares CP per signup plus V × activation rate instead. The evidence also shows the best tier at V = 0, 25 and 50 (`V_scenarios`), so the trade-off is visible before finance gives V.
+- **How the best tier is chosen.** Over the last 8 complete weeks, the tool compares, for each tier (pooled: sums ÷ sums): 30-day CP per signup plus repeaters per signup × value after day 30. The evidence shows the best tier at L = 0, 3.1, 6.2 and 9.9 engaged months. If the best tier changes inside 3.1–9.9 months, the row is a scenario, and it names the switch point. (With the repeater basis off: CP per signup, plus V × activation rate if V is set, and the best tier at V = 0, 25 and 50.)
 - **When the data says "move signups toward the X% tier".** All of these hold:
   - there are at least 8 complete weeks;
   - the best tier stays the best in at least 80% of resampled versions of those weeks;
   - the CP gap to the runner-up is clearly above zero;
   - no validation check failed for that market and channel.
   Otherwise it is **withheld**, with the reason and what would bring the advice back.
-- **Sized.** The change moves half (`tier_step_share`) of each other tier's weekly signups to the best tier, e.g. 15% goes from 25% to about 62% of signups. The sizing column gives the weekly change in 30-day CP and activations, and the net value at V = 25 and 50. ASSUMPTION: the moved signups behave like the tier's past signups.
+- **Sized.** The change moves half (`tier_step_share`) of each other tier's weekly signups to the best tier, e.g. 15% goes from 25% to about 62% of signups. The sizing column gives the weekly change in 30-day CP, activations and repeaters, and the total including value after day 30 at L = 3.1, 6.2 and 9.9 months. ASSUMPTION: the moved signups behave like the tier's past signups.
 - **Labelled.**
   - **Supported by evidence:** the conditions hold, the choice doesn't depend on an unknown V, tiers are confirmed as randomly assigned, and the same answer comes out with the latest complete week removed. That last test is a back-test inside the file: every rule is rerun on the shorter history, except the latest-week outlier gate, which would test a different week. So a first run on a full history can already be supported.
   - **Emerging, not yet stable:** the answer changed when the latest complete week was removed, or there are too few weeks to check. Wait for next week's data.
@@ -100,7 +110,7 @@ A status line sits at the top of the page: green if every check passed, yellow l
 - **The marginal effect of ads.** Pooled across markets and all complete weeks, with market fixed effects and trends (observational: ad spend was never randomised). The tool measures how one extra EUR of weekly ads changes total 30-day CP, paid activations and net activations (paid plus organic). On the full file it reproduces the test design's slopes: CP −1.00 per EUR, a paid activation for about EUR 65, and net activations whose interval includes zero.
 - **Sized cuts (illustrative central estimates, not forecasts).** A 20% and a 35% cut (`ads_scenario_cuts`) of the market's plan give the weekly change in 30-day CP and in paid and net activations. Each row also gives:
   - the break-even V (a cut pays off if an activated user is worth less than this), both with and without organic win-back. The net-activation slope's interval includes zero on the full file, so the win-back break-even has no firm upper bound, and the row says so;
-  - the net value at V = 25 and 50.
+  - the net value at V = 25 and 50 (repeater basis off), or, with it on, the change in repeaters (net and with no win-back), the engaged life below which a cut pays off, and the total at L = 3.1, 6.2 and 9.9 months. On the full file a cut pays off unless engaged customers keep ordering for more than about 22 months (about 9 with no win-back).
   ASSUMPTION: linear up to a 35% cut, and the pooled slope applies to each market.
 - **Labelled.**
   - If ads clearly lower 30-day CP, the data says "cut ads 20–35% of planned budget" as a **scenario needing validation**: observational data can size a cut but not prove it.
@@ -151,7 +161,9 @@ A status line sits at the top of the page: green if every check passed, yellow l
 | `experiment_results` | Enter the test's intervals after the readout: D(V), E1, E2, and E3 for the paid tier. |
 | `e3_margin` | The E3 non-inferiority margin, −EUR 0.50 per signup (from the test design). |
 | `v_breakeven_cap` | EUR 100. With V not set, a tier change whose choice flips at a V at or below this is only a scenario. |
-| `V` | Finance's value of an activated user after day 30. Blank means 30-day only. |
+| `V` | Value of an activated user after day 30, if known. Used only when `engaged_months_after_day30` is null, and by the test's readout D(V). |
+| `engaged_months_after_day30` | 6.2 (ASSUMPTION, benchmarked): months an engaged customer keeps ordering after day 30. Turns on the repeater basis. |
+| `engaged_months_range` | 3.1–9.9: a choice that flips inside this range is a scenario. |
 | `V_scenarios` | Values of V every row is also sized at (25 and 50). |
 | `planned_budget` | Each market's planned weekly ads budget in EUR. A market left out uses its recent average spend (ASSUMPTION). |
 | `ads_scenario_cuts` | The cut sizes every ads row is sized at (20% and 35%). |
