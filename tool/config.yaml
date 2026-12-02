@@ -3,17 +3,19 @@
 # Change a value, save the file, and rerun the app. thresholds.md explains each default.
 
 # ---------------------------------------------------------------------------------------------
-# Experiment (Part 2 test)
+# Experiment: the Paid ads switchback test (ads cut x paid discount tier)
 # ---------------------------------------------------------------------------------------------
+experiment_name: Paid ads switchback test           # how every row and the page name the experiment
+experiment_id: INC-2027-Q1-PaidAds-Switchback-H1    # the test's ID (shown once, in the page footer and the CSV)
 experiment_status: not_started      # not_started | running | read_out
 experiment_schedule: ../outputs/part2/p19w_schedule_by_week.csv   # week x market arm; used when running, and for the pre-test hold
-pretest_hold_from: 2026-09-14       # first Part 2 pre-period week; tiers held at 25% each from here to the last test week. null = no hold.
-                                   # Part 2 says "mid-Sep to mid-Dec 2026"; the exact Monday is an ASSUMPTION (earliest reading, to be safe)
+pretest_hold_from: 2026-09-14       # first pre-period week of the test; tiers held at 25% each from here to the last test week. null = no hold.
+                                   # The test design says "mid-Sep to mid-Dec 2026"; the exact Monday is an ASSUMPTION (earliest reading, to be safe)
 guardrail_thresholds: ../outputs/part2/p16_guardrail_calibration.csv
-test_owner: null                    # name of the Part 2 test owner (shown in the ads advice); a pre-launch prerequisite
+test_owner: null                    # name of the test owner (shown in the ads advice); a pre-launch prerequisite
 extension_triggered: unknown        # unknown | yes | no (bare yes/no is fine): set after the 31 Mar 2027 interim; extension blocks cut ads only if yes
 guardrail_resumed: {}               # market: YYYY-MM-DD. A guardrail stop stays in force until a resume date is set here (the readout still counts it)
-e3_margin: -0.50                    # EUR per signup: E3 non-inferiority margin for paid 30% vs 15% (Part 2)
+e3_margin: -0.50                    # EUR per signup: E3 non-inferiority margin for paid 30% vs 15% (the test's tier result)
 experiment_results:                 # fill in after the test reads out; leave blank before
   E1_low: null                      # ad spend removed per lost paid activation, interval low (EUR)
   E1_high: null                     # interval high (EUR)
@@ -29,7 +31,12 @@ experiment_results:                 # fill in after the test reads out; leave bl
 # Business inputs (ASSUMPTIONS until confirmed)
 # ---------------------------------------------------------------------------------------------
 V: null                             # EUR value of an activated user after day 30 (finance). Blank = 30-day only
+V_scenarios: [25, 50]               # values of V every row is also sized at, so the trade-off is visible before finance gives V
 tier_assignment_random: unknown     # unknown | yes | no. Organic tier changes are scenarios unless "yes"
+planned_budget: {}                  # market: EUR per week, e.g. {Market_A: 60000}. A market left out uses its average weekly
+                                   # paid ad spend over the trailing window (ASSUMPTION, the same baseline the test design sizes from)
+ads_scenario_cuts: [0.20, 0.35]     # cut sizes every ads row is sized at (the rollout range; 0.35 is the size the test runs)
+tier_step_share: 0.5                # a tier change moves this share of each other tier's signups to the best tier (the rest stay as a comparison)
 
 # ---------------------------------------------------------------------------------------------
 # Data handling
@@ -51,7 +58,11 @@ bootstrap_seed: 20261201
 ci_level: 0.95                      # interval for the CP-per-signup gap between best and runner-up tier
 outlier_robust_z: 4.0               # K: latest mature week more than K robust z from trailing median
 outlier_trailing_weeks: 8
-stability_runs: 2                   # a change is "supported" only if it held in this many recorded runs on different data weeks
+stability_runs: 2                   # a change is "supported" only if the same answer comes out with the latest (stability_runs - 1)
+                                   # complete week(s) removed: a back-test inside the file, so no run history is needed
+max_data_age_weeks: 2               # warn, and act on no change, if the newest cohort is more than this many weeks older than the
+                                   # newest cohort that could have complete 30-day results on the run date
+spend_drift_flag: 0.20              # flag a market whose latest week of ad spend differs from its window average by more than this
 tier_integrity_ratio: 0.5           # tier flagged if it is this much closer to an adjacent tier than to its own level
 tier_integrity_weeks: 2             # ... for at least this many consecutive weeks
 tier_integrity_baseline_min: 4      # weeks of own history needed before the check can fire
@@ -60,6 +71,6 @@ gross_margin_sd_max: 0.03           # CP-is-net check: (CP + spends) / GMV per m
 prorata_tolerance: 0.01             # ad cost per signup may differ by at most 1% across tiers in a market-week
 part1_marginal_cost_per_paid_activation: 65   # EUR, Part 1 pooled estimate (observational), shown in scenarios
 v_breakeven_cap: 100                # EUR. With V not set, a tier change whose ranking flips at a V at or below this is only a scenario.
-                                   # 100 = the highest V the Part 2 power analysis considered (ASSUMPTION until finance gives V)
-guardrail_tier: 0.30                # the tier the Part 2 guardrails watch (paid 30% arm)
+                                   # 100 = the highest V the test's power analysis considered (ASSUMPTION until finance gives V)
+guardrail_tier: 0.30                # the tier the test's guardrails watch (paid 30% arm)
 restatement_use: null               # null = block on restatements; "latest" or "earliest" once the user has chosen

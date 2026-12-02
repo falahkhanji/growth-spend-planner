@@ -2,13 +2,13 @@
 
 For the Delivery growth marketing lead.
 
-Each week you load the latest cohort file. The tool:
-- checks the file;
-- recommends a discount tier for each market and channel;
-- recommends an ads budget action for each market;
-- tells you how confident it is in each recommendation.
+Each week you load the latest cohort file. For every market (ads budget) and every market and channel (discount tier), the tool gives two answers:
+- **What the data says:** the evidence-based action, sized in EUR of 30-day contribution profit (CP) and activations per week, with its evidence, its assumptions (marked ASSUMPTION) and a label: **supported by evidence**, **scenario needing validation**, **emerging, not yet stable** or **withheld** (and **test protocol** while the experiment runs: the test measures the lever, so no observational advice is given).
+- **What to do this week:** the instruction, with an EUR ads budget per market. It differs from what the data says when the experiment's protocol or a stale file overrides it. The row then says what holding costs.
 
-It never hides a problem. If a check fails, the affected recommendation is withheld or downgraded, and the reason is shown.
+The experiment is the **Paid ads switchback test** (ID INC-2027-Q1-PaidAds-Switchback-H1): ads capped at 65% of plan in 2 of 4 markets per 2-week block, crossed with every signup's discount tier randomised 15/30/45/60%.
+
+It never hides a problem. If a check fails, the affected recommendation is withheld or downgraded, and the reason is shown, with what would bring the advice back.
 
 ## How to run it
 
@@ -17,13 +17,15 @@ It never hides a problem. If a check fails, the affected recommendation is withh
 2. In the left panel, upload this week's cohort file or files.
 3. Check the run date. It defaults to today.
 4. Read the page from the top:
-   - **What to do this week:** the actions in priority order (stops first, then ads, then tiers, then what is withheld and why), and the open inputs that would unlock more advice. It is built only from the recommendation rows and the settings.
+   - **What to do this week:** the actions in priority order (a stale-file warning and stops first, then the ads budget per market, then tiers, then what is withheld and why). Below it, **What the data says:** each lever's evidence-based action, its label and its weekly size. Then the open inputs that would unlock more advice. All of it is built only from the recommendation rows and the settings.
    - **The validation line:** green (all checks passed), yellow (warnings, with how many recommendations they withhold) or red (a check failed: don't act on the affected rows).
    - **Trend per market:** interactive charts. Pick the metric (30-day CP per signup, 14-day activation, signups, paid ad spend), the markets and the channels. Hover for values, click a channel in the legend to highlight it, and drag or scroll to zoom the weeks (double-click resets).
    - **Recommendations:** the full tables with evidence, assumptions and the rule applied.
    - **Validation details** is the last section. It opens by itself when a check fails.
 5. Click **Download recommendations (CSV)** to keep a copy.
-6. Click **Record this as this week's run**. The tool only calls a change "supported by evidence" once it has held in 2 recorded runs on different data weeks. Record once per new week of data. Recording the same data again replaces that week's entry; it doesn't count twice.
+6. Click **Record this as this week's run**. Next week's run then shows what changed since this one ("changed since last run"). Recording the same data again replaces that week's entry. Recording is not needed for "supported by evidence": stability is checked inside the file (see below).
+
+**To see the weekly flow on the bundled sample,** set the run date to 8 Aug 2026 (the file ends 29 Jun 2026, so that is the week it would have been fresh). On today's date the tool correctly says the file is about 16 weeks old and the experiment's pre-period hold applies.
 
 ### Running it yourself (analyst set-up, once)
 1. In a terminal, from the repository folder: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
@@ -34,7 +36,8 @@ It never hides a problem. If a check fails, the affected recommendation is withh
 - This repository is a public demo. It runs on Streamlit Community Cloud with the take-home sample file (synthetic data) bundled in `inputs/`.
 - Files uploaded to the demo are processed on Streamlit's servers. Don't upload real cohort data to it.
 - For real use, a marketing lead shouldn't have to install Python: ask an analyst to host the app on an internal server, or on a company-approved Streamlit host with sign-in.
-- The only thing the app saves is `tool/state/run_history.json` (the recommendations, not the data). On Community Cloud it resets whenever the app restarts, so "supported by evidence" needs a host with persistent storage.
+- The only thing the app saves is `tool/state/run_history.json` (the recommendations, not the data), which feeds the "changed since last run" column. On Community Cloud it resets whenever the app restarts. "Supported by evidence" doesn't depend on it: stability is checked inside the loaded file.
+- Cohort data is commercially sensitive. Don't use a public hosting service without company approval.
 
 ## What file it expects
 
@@ -75,42 +78,62 @@ A status line sits at the top of the page: green if every check passed, yellow l
 
 ## How each recommendation is made
 
-**Discount tier** (one per market and channel):
-- **How the best tier is chosen.** Over the last 8 complete weeks, the tool compares 30-day profit per signup for each tier. If V is set (see Settings), it compares profit per signup plus V × activation rate instead.
-- **When it recommends a change.** It recommends concentrating on the best tier only if all of these hold:
+**What the data says, for a discount tier** (one per market and channel):
+- **How the best tier is chosen.** Over the last 8 complete weeks, the tool compares 30-day CP per signup for each tier (pooled: sum of CP ÷ sum of signups). If V is set (see Settings), it compares CP per signup plus V × activation rate instead. The evidence also shows the best tier at V = 0, 25 and 50 (`V_scenarios`), so the trade-off is visible before finance gives V.
+- **When the data says "move signups toward the X% tier".** All of these hold:
   - there are at least 8 complete weeks;
   - the best tier stays the best in at least 80% of resampled versions of those weeks;
-  - the profit gap to the runner-up is clearly above zero;
+  - the CP gap to the runner-up is clearly above zero;
   - no validation check failed for that market and channel.
-- **Otherwise it withholds the recommendation, with the reason.**
-- **Before the Part 2 test, tiers are held.** From the start of the Part 2 pre-period (14 Sep 2026, setting `pretest_hold_from`) until the last test week, every tier row that would otherwise change says **"hold for the Part 2 test"**: keep the current 25% per tier split. The test needs a clean pre-period, and paid 15% vs 30% is the test's own question, so moving tiers now would bias it. The observational leaning is still shown in the evidence column, marked "leaning, not acted on". Rows withheld for a data problem stay withheld. If the schedule file can't be found, the hold stays on with no end date and a warning says so. `pretest_hold_from: null` switches the hold off.
-- **Organic is labelled a "scenario needing validation"** until someone confirms that tiers are assigned at random. If they aren't, organic tier differences may only reflect who gets which tier.
-- **When V isn't set, the tool shows where V would flip the choice.** If another tier activates more users than the best tier on 30-day profit, the evidence names the tier that would overtake first and at what value of an activated user after day 30 (break-even V = profit gap ÷ activation gap, checked against every tier, from file figures only). If that break-even is at or below `v_breakeven_cap` (EUR 100, the highest V the Part 2 analysis considered; an ASSUMPTION until finance gives V), the change is only a "scenario needing validation". Examples on the full file: Market_C paid 15% beats 30% on 30-day profit, but 30% wins if an activated user is worth more than about EUR 13; Market_A paid 30% is overtaken by 45% above about EUR 36.
-- **While the test runs,** tiers follow the test: randomised 25% each.
-- **After the readout,** paid tiers follow the test's E3 result (enter `E3_cp_low`, `E3_cp_high` and `E3_act_low_pp`): move paid 15% to 30% only if 30-day profit per signup is no worse than −EUR 0.50 (`e3_margin`) and the activation lift is above 0; otherwise keep paid at 15%. Organic tiers keep the observational rule (organic is tested separately, H2).
+  Otherwise it is **withheld**, with the reason and what would bring the advice back.
+- **Sized.** The change moves half (`tier_step_share`) of each other tier's weekly signups to the best tier, e.g. 15% goes from 25% to about 62% of signups. The sizing column gives the weekly change in 30-day CP and activations, and the net value at V = 25 and 50. ASSUMPTION: the moved signups behave like the tier's past signups.
+- **Labelled.**
+  - **Supported by evidence:** the conditions hold, the choice doesn't depend on an unknown V, tiers are confirmed as randomly assigned, and the same answer comes out with the latest complete week removed. That last test is a back-test inside the file: every rule is rerun on the shorter history, except the latest-week outlier gate, which would test a different week. So a first run on a full history can already be supported.
+  - **Emerging, not yet stable:** the answer changed when the latest complete week was removed, or there are too few weeks to check. Wait for next week's data.
+  - **Scenario needing validation:**
+    - Any tier change, until ops confirm that tiers are assigned at random (`tier_assignment_random`). If they aren't, tier differences may only reflect who gets which tier. The switchback test randomises tiers, which settles this for paid.
+    - Paid, when V would flip the choice at or below EUR 100 (`v_breakeven_cap`, ASSUMPTION). The evidence names the tier that would overtake and the break-even V (CP gap ÷ activation gap). For example, Market_C paid 15% beats 30% on 30-day CP, but 30% wins if an activated user is worth more than about EUR 13.
+    - The proposed experiment column says how to settle it. Paid: the switchback test's tier arm, whose decision rule (E3) covers only paid 15% vs 30% (other paid contrasts are exploratory there). Organic: a randomised tier test once ops confirm how tiers are assigned; after the readout, the test's organic tier arm.
 
-**Ads budget** (one per market):
-- **Before the test,** every market says **"keep planned budget"** for the coming week, with the test's start date and owner (`test_owner`). Evidence shows the market's average weekly paid ad spend and ad cost per paid activation over the trailing window (with its dates), and the pooled marginal cost (about EUR 65, observational). During the Part 2 pre-period this is "test protocol": budgets must stay at plan. It never gives a per-market cut size, because a few weeks of one market's spend changes can't support one.
-- **While the experiment runs,** markets follow the schedule ("week of …: cut ads to 65% of plan" or "planned budget"), and tiers stay randomised.
+**What the data says, for the ads budget** (one per market; organic has no ad spend):
+- **Planned budget.** From `planned_budget` in the settings. If a market isn't there, the plan is its average weekly paid ad spend over the 8-week window (ASSUMPTION, and the same baseline the test design sizes its cut from). A market whose latest week of spend differs from that average by more than 20% is flagged: check whether the plan changed.
+- **The marginal effect of ads.** Pooled across markets and all complete weeks, with market fixed effects and trends (observational: ad spend was never randomised). The tool measures how one extra EUR of weekly ads changes total 30-day CP, paid activations and net activations (paid plus organic). On the full file it reproduces the test design's slopes: CP −1.00 per EUR, a paid activation for about EUR 65, and net activations whose interval includes zero.
+- **Sized cuts (illustrative central estimates, not forecasts).** A 20% and a 35% cut (`ads_scenario_cuts`) of the market's plan give the weekly change in 30-day CP and in paid and net activations. Each row also gives:
+  - the break-even V (a cut pays off if an activated user is worth less than this), both with and without organic win-back. The net-activation slope's interval includes zero on the full file, so the win-back break-even has no firm upper bound, and the row says so;
+  - the net value at V = 25 and 50.
+  ASSUMPTION: linear up to a 35% cut, and the pooled slope applies to each market.
+- **Labelled.**
+  - If ads clearly lower 30-day CP, the data says "cut ads 20–35% of planned budget" as a **scenario needing validation**: observational data can size a cut but not prove it.
+  - If V is set and the lost activations outweigh the CP gained, it says keep the budget.
+  - If the effect is unclear, or the market fails a check, it is withheld.
+  - Ads become **supported by evidence** only at the switchback test's readout.
+
+**What to do this week:**
+- **Before the test, outside its pre-period:**
+  - Ads: "proposed experiment". Keep the planned budget (the EUR figure is in the row) and validate the cut with the switchback test.
+  - Tiers: a supported change is "change discount tier", with the step to take. A scenario is "proposed experiment" (keep the current mix and run the test named). An emerging change waits a week. Withheld keeps the current mix.
+- **In the switchback test's pre-period** (from 14 Sep 2026, `pretest_hold_from`, ASSUMPTION: the design says mid-Sep, to the last test week):
+  - Ads say "keep planned budget" with the EUR figure, the test start and the owner.
+  - Tier rows that would otherwise change say "hold for the Paid ads switchback test": keep the current 25% per tier split. The test randomises every signup's tier (both channels), and its pre-period is the baseline.
+  - The confidence is "test protocol". What the data says stays visible, and the sizing column says what holding gives up and keeps a week (CP and activations, and the net at V = 25 and 50) if the data's leaning is right. Tiers are kept, or restored, at 25% each. A supported change made within 6 weeks of the hold says when to restore 25%.
+  - If the schedule file can't be found, the hold stays on with no end date and a warning says so. `pretest_hold_from: null` switches the hold off.
+- **Stale file:** if the newest cohort is more than 2 weeks (`max_data_age_weeks`) behind the newest cohort the run date allows (run date − 30 days − 3 days of lag − 6 days), the validation panel warns, the summary leads with "load the latest file", and no tier change is advised. What the file says is still shown.
+- **While the test runs,** tiers follow the test (randomised 25% each), and markets follow the schedule ("week of …: cut ads to 65% of plan" or "planned budget"):
   - **Extension blocks** (5 Apr – 16 May 2027) cut ads only after `extension_triggered: yes` is set following the 31 Mar interim. Until then they run at planned budget, so no extension money is spent before the decision.
   - **A week with no schedule entry** (schedule missing, or a run date after the last test week) blocks every row with "no recommendation: check with the test owner". The tool never falls back to observational advice mid-test.
   - **Guardrails:** a metric beyond its threshold for 2 consecutive weeks (exactly a week apart; a missing week breaks the run), counted from the first test week, fires the stop rule. The market's row then says **"stop test in this market: revert to planned budget now"**, with the week it fired, even in a week the schedule has no entry for. The stop stays in force even if the metric recovers, until you set a resume date for the market in `guardrail_resumed`. A resume date lifts the stop for the weekly instruction only: the readout still counts the stop as having fired.
   - **Guardrails that can't be checked are never shown as ok.** If the thresholds file is missing, unreadable or malformed, every running row says the guardrails could not be checked. If it has no usable threshold for a market, that market's guardrails say "not checked". If the schedule is missing, the test weeks can't be dated, so no stop is computed (an old breach must never read as a test stop) and the schedule-gap message applies. In each case a warning gives the reason, and a readout Go is blocked until the guardrails can be checked.
   - **Alerts and one-week breaches** appear in "What to do this week" only while the test runs.
   - **If the first test week arrives while `experiment_status` is still `not_started`,** the ads rows and the summary tell you to set it to `running`.
-- **After the readout,** enter the results and V in the settings. The tool then applies the test's rules (no extra week of waiting: these are test results, not weekly noise):
-  - **Go:** net value is clearly positive and no guardrail stop fired during the test (resumed stops count, and so do guardrails that could not be checked). Cut 20–35%, sized from the measured cost per lost activation, and stage the rollout. If a stop fired, the Go is blocked: keep the budget and review the stop first.
-  - **Stop:** net value is clearly negative, or the profit gain isn't positive. Keep the budget.
-  - **Missing inputs:** if V or the D(V) interval isn't entered, the ads rows name the missing fields. For the paid tier, all three E3 fields are needed (`E3_cp_low`, `E3_cp_high`, `E3_act_low_pp`); a missing activation lift gives "no recommendation", not a failed lift.
-  - **Hold:** the result is unclear. Keep the budget, re-read the cohorts at 90 days, and consider a city-level test.
+- **After the readout,** enter the results and V in the settings. The tool then applies the test's rules (no back-test: these are test results, not weekly noise):
+  - **Ads Go:** net value D(V) is clearly positive and no guardrail stop fired during the test (resumed stops count, and so do guardrails that could not be checked). Cut 20–35%, sized from the measured cost per lost activation (E1), and stage the rollout. If a stop fired, the Go is blocked: keep the budget and review the stop first.
+  - **Ads Stop:** net value is clearly negative, or the CP gain (E2) isn't positive. Keep the budget.
+  - **Ads Hold:** the result is unclear. Keep the budget, re-read the cohorts at 90 days, and consider a city-level test.
+  - **Paid tier (E3, the tier result):** move paid 15% to 30% only if 30-day CP per signup is no worse than −EUR 0.50 (`e3_margin`) and the activation lift is above 0; otherwise keep paid at 15%. All three E3 fields are needed (`E3_cp_low`, `E3_cp_high`, `E3_act_low_pp`). Organic tiers keep the observational rule (with its back-test), and their proposed experiment points to the test's organic tier arm.
+  - **While the test runs,** a row only gives EUR figures for the schedule ("cut ads to 65% of plan (EUR … of EUR …)") when `planned_budget` is set: the recent-average fallback would include cut weeks.
+  - **Missing inputs:** if V or the D(V) interval isn't entered, the ads rows name the missing fields.
 
-**Confidence labels:**
-- **Supported by evidence:** the rule's conditions are met, and the recommendation has held in 2 recorded runs on different data weeks. Re-running or re-recording the same file never counts as a second run.
-- **Emerging, not yet stable:** the conditions are met, but this is the first data week with this result. Wait for next week's data.
-- **Test protocol:** the Part 2 test sets the action (budgets at plan and tiers held before the test, the schedule and guardrail stops while it runs). Follow it.
-- **Test result: no wait** (stability column): a read-out rule applied to entered test results, so it doesn't wait for a second data week.
-- **Scenario needing validation:** it depends on an assumption that hasn't been tested yet.
-- **30-day only:** V isn't set, so value after day 30 isn't counted.
+**Labels for this week's instruction (confidence column):** supported by evidence, scenario needing validation or emerging, not yet stable. A withheld row, or a change held back because the file is stale, shows "-" (its data label says why). Plus **test protocol** (the switchback test sets the action: budgets at plan and tiers held in its pre-period, the schedule and guardrail stops while it runs) and **test result: no wait** (stability column: a readout rule applied to entered test results). **30-day only** means V isn't set, so value after day 30 isn't counted.
 
 **The "changed since last run" column** tells you what moved since last week.
 
@@ -118,16 +141,23 @@ A status line sits at the top of the page: green if every check passed, yellow l
 
 | Setting | What it changes |
 |---|---|
+| `experiment_name`, `experiment_id` | How the rows and the page name the experiment (Paid ads switchback test). |
 | `experiment_status` | `not_started`, `running` or `read_out`. Switches the ads and tier rules above. An unknown value is treated as `not_started`, with a warning. |
-| `experiment_schedule` | The Part 2 schedule, saying which markets are cut in which week. Also sets the dates of the pre-test tier hold. |
-| `pretest_hold_from` | First week of the Part 2 pre-period (default 2026-09-14). Tiers are held at 25% each from here to the last test week. `null` switches the hold off. |
-| `test_owner` | Name of the Part 2 test owner, shown in the ads advice. |
+| `experiment_schedule` | The switchback test's schedule, saying which markets are cut in which week. Also sets the dates of the pre-test tier hold. |
+| `pretest_hold_from` | First week of the test's pre-period (default 2026-09-14, ASSUMPTION). Tiers are held at 25% each from here to the last test week. `null` switches the hold off. |
+| `test_owner` | Name of the test owner, shown in the ads advice. |
 | `extension_triggered` | `unknown`, `yes` or `no`. Set after the 31 Mar 2027 interim. Extension blocks cut ads only if `yes`. |
 | `guardrail_resumed` | `market: YYYY-MM-DD`. Lifts a guardrail stop for that market's weekly instruction; only breaches after the date count. The readout still counts the earlier stop. |
 | `experiment_results` | Enter the test's intervals after the readout: D(V), E1, E2, and E3 for the paid tier. |
-| `e3_margin` | The E3 non-inferiority margin, −EUR 0.50 per signup (Part 2). |
+| `e3_margin` | The E3 non-inferiority margin, −EUR 0.50 per signup (from the test design). |
 | `v_breakeven_cap` | EUR 100. With V not set, a tier change whose choice flips at a V at or below this is only a scenario. |
 | `V` | Finance's value of an activated user after day 30. Blank means 30-day only. |
+| `V_scenarios` | Values of V every row is also sized at (25 and 50). |
+| `planned_budget` | Each market's planned weekly ads budget in EUR. A market left out uses its recent average spend (ASSUMPTION). |
+| `ads_scenario_cuts` | The cut sizes every ads row is sized at (20% and 35%). |
+| `tier_step_share` | Share of each other tier's signups a tier change moves to the best tier (0.5). |
+| `stability_runs` | 2: a change is supported only if the answer is the same with the latest complete week removed. |
+| `max_data_age_weeks` | 2: older files get a warning and no tier change. |
 | `tier_assignment_random` | `unknown`, `yes` or `no`. Organic tier advice is a scenario unless `yes`. |
 | `as_of` | The run date. The app sets it from the date picker. |
 
@@ -142,7 +172,8 @@ Every rule itself is written out in `tool/logic.py`, with comments. A rule chang
 
 ## What it must not be used for
 - **Setting long-term budgets on 30-day profit alone.** Value after day 30 isn't in the data. V is an assumption until 90-day data exists.
-- **Claiming that ads and discounts interact causally** before the Part 2 experiment reads out. Everything before then is observational.
+- **Claiming that ads and discounts interact causally** before the Paid ads switchback test reads out. Everything before then is observational: the ads sizing is a scenario, not a forecast.
+- **Acting on a scenario as if it were supported.** A scenario names the assumption it rests on and the experiment that would test it.
 - **Judging ad efficiency by discount tier.** Ad spend is split across tiers in proportion to signups, so it can't be measured.
 - **Markets or channels that aren't in the data.**
 - **Weeks that fail validation.**

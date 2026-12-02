@@ -1,6 +1,6 @@
 # Weekly growth spend planner: ads budget and first-order discounts
 
-A Streamlit tool a delivery growth marketing lead opens each week: load the latest cohort file, and it checks the data, says what to do this week (ads budget per market, first-order discount tier per market and channel), shows the evidence, and says when the data does not support a recommendation.
+A Streamlit tool a delivery growth marketing lead opens each week: load the latest cohort file, and it checks the data and gives, for every market (ads budget) and every market and channel (first-order discount tier), what the data says (sized, with its evidence, assumptions and a label: supported by evidence, scenario needing validation, emerging or withheld) and what to do this week, including an EUR ads budget per market. It says when the data does not support a recommendation. The experiment it plans around is the Paid ads switchback test.
 
 Built as part of an analytics take-home. The bundled file in `inputs/` is the take-home's synthetic sample data.
 

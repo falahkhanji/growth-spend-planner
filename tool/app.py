@@ -23,8 +23,9 @@ C_ORG, C_PAID, INK2 = "#257de0", "#f47230", "#666666"
 
 st.set_page_config(page_title="Weekly growth spend planner", layout="wide")
 st.title("Weekly growth spend planner: ads budget and first-order discounts")
-st.caption("Load the latest cohort file in the sidebar. The tool checks it, says what to do this week, and shows the evidence "
-           "below. Every rule and threshold is in tool/config.yaml and tool/logic.py.")
+st.caption("Load the latest cohort file in the sidebar. For each market and channel the tool says what the data supports "
+           "(with its evidence, size and assumptions) and what to do this week, and says when it can't recommend anything. "
+           "Every rule and threshold is in tool/config.yaml and tool/logic.py.")
 
 # ---------------- inputs ----------------
 with st.sidebar:
@@ -71,6 +72,8 @@ warn_checks = [c.name for c in res.checks if c.status == "warn"]
 with st.container(border=True):
     st.subheader("What to do this week")
     st.markdown("\n".join(f"{i}. {'**' + t + '**' if i == 1 else t}" for i, t in enumerate(summ["do"], 1)))
+    if summ.get("says"):
+        st.markdown("**What the data says** (labelled; sized per week)\n" + "\n".join(f"- {t}" for t in summ["says"]))
     if summ["ask"]:
         st.markdown("**Open inputs that unlock advice**\n" + "\n".join(f"- {t}" for t in summ["ask"]))
     if summ["data"]:
@@ -148,8 +151,19 @@ else:
 # ---------------- 3. recommendations ----------------
 st.header("Recommendations")
 recs = res.recs
-cols = ["market_id", "acquisition_channel", "action", "target", "confidence", "stability", "changed_since_last_run",
-        "evidence", "comparison", "uncertainty", "assumptions", "labels", "rule_applied"]
+st.caption("Each row gives two answers. **What the data says** (data_says, data_label) is the evidence-based action and how "
+           "sure it is: *supported by evidence* (the rule's conditions hold and the answer is the same with the latest complete "
+           "week removed), *emerging, not yet stable* (the answer changed when that week was removed: wait a week), *scenario "
+           "needing validation* (it rests on an untested assumption, named in the assumptions column; the proposed experiment "
+           "column says how to test it), *withheld* (the data can't support a recommendation; the rule column says why), or, "
+           "while the test runs, *test protocol* (the test measures this lever, so no observational advice is given). "
+           "Ads sizes are illustrative central estimates from observational data, not forecasts. "
+           "**This week** (action, target, confidence) is what to do now; it differs when the experiment's protocol or a stale "
+           "file overrides the data, and the sizing column then says what holding costs. Anything not from the file is marked "
+           "ASSUMPTION.")
+cols = ["market_id", "acquisition_channel", "data_says", "data_label", "action", "target", "confidence", "sizing",
+        "evidence", "assumptions", "proposed_experiment", "uncertainty", "comparison", "stability", "changed_since_last_run",
+        "labels", "rule_applied"]
 st.subheader("Ads budget (one per market)")
 st.caption(logic.ADS_CAVEAT)
 st.dataframe(recs[recs.level.str.startswith("ads")][[c for c in cols if c in recs]], width="stretch", hide_index=True)
@@ -169,8 +183,7 @@ with c2:
     if st.button("Record this as this week's run", disabled=data_week is None or bool(res.report.missing_columns),
                  help="Disabled when the file is blocked by missing columns: nothing would be recorded."):
         logic.run_pipeline(sources, cfg, STATE, save_history=True, run_label=f"app {as_of}")
-        st.success(f"Recorded for data up to {data_week}. Changes are labelled 'supported by evidence' only after they "
-                   f"hold in {cfg['stability_runs']} recorded runs on different data weeks.")
+        st.success(f"Recorded for data up to {data_week}. Next week's run will show what changed since this one.")
 
 if len(res.guardrails):
     st.header("Experiment guardrails")
@@ -185,7 +198,10 @@ with st.expander("Metrics behind the recommendations (trailing window of mature 
     st.dataframe(res.bootstrap.round(3), width="stretch", hide_index=True)
     if res.pooled_ads:
         st.write("Ads evidence:", res.pooled_ads.get("source"),
-                 f"marginal EUR {res.pooled_ads['marginal_cost']:.0f}" if res.pooled_ads.get("available") else "")
+                 f"marginal EUR {res.pooled_ads['marginal_cost']:.0f} per paid activation" if res.pooled_ads.get("available") else "")
+        if res.pooled_ads.get("slopes"):
+            st.dataframe(pd.DataFrame([{"outcome per extra EUR 1 of weekly ads": k, "estimate": v[0], "low (95%)": v[1], "high (95%)": v[2]}
+                                       for k, v in res.pooled_ads["slopes"].items()]).round(4), width="stretch", hide_index=True)
     st.dataframe(res.ads_avg.round(1), width="stretch")
 
 # ---------------- 5. validation details (last; opens by itself when a check fails) ----------------
@@ -197,3 +213,5 @@ with st.expander("Validation details" + (f": {len(fails)} failed" if fails else 
     if "tier_integrity" in res.artefacts and len(res.artefacts["tier_integrity"]):
         st.caption("Tier integrity details")
         st.dataframe(res.artefacts["tier_integrity"], width="stretch")
+
+st.caption(f"Experiment: {logic.exp_name(cfg)} (ID {cfg.get('experiment_id') or '-'}), status {cfg['experiment_status']}.")
