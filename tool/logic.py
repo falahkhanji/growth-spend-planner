@@ -1194,8 +1194,8 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
             elif hi < 0 and not rep_ok and V is not None and s0["d_cp"] + V * s0["d_net"] <= 0:
                 says, lab = f"keep planned budget: at V = EUR {V:g} the activations lost outweigh the 30-day CP gained", SCENARIO
             elif hi < 0:
-                says = (f"cut ads {s0['share']:.0%}-{s1['share']:.0%} of planned budget "
-                        f"({eur(s0['cut'])}-{eur(s1['cut'])} a week)")
+                says = (f"cut ads {s0['share'] * 100:.0f}–{s1['share']:.0%} of planned budget "
+                        f"({eur(s0['cut'])}–{eur(s1['cut']).replace('EUR ', '')} a week)")
                 lab = SCENARIO
             elif lo > 0:
                 says, lab = "keep planned budget: extra ad spend has raised 30-day CP", SCENARIO
@@ -1248,8 +1248,8 @@ def recommend(df, checks, met, boot, ads_avg, pooled_est, guard, cfg, backtest=N
                            + (" The net-repeater effect's sign is not established (its interval includes zero)."
                               if "total_rep" in sl and sl["total_rep"][1] <= 0 <= sl["total_rep"][2] else ""))
         assumptions = "; ".join(x for x in [
-            None if from_cfg else f"ASSUMPTION: planned budget = average weekly paid ad spend over {win_txt} "
-                                  "(enter the real plan as planned_budget in tool/config.yaml)",
+            None if from_cfg else f"ASSUMPTION: planned budget = average weekly paid ad spend over {win_txt}, "
+                                  "until the real plan is entered in the settings",
             (f"ASSUMPTION: effects are linear up to a {sz[-1]['share']:.0%} cut, and the slope pooled across markets applies to {m}"
              if sz else None),
             ("ASSUMPTION: net activations include organic signups won back when ads are cut (observational); "
@@ -1548,9 +1548,8 @@ def action_summary(res, cfg) -> dict:
                else f"a cut is a scenario until the {name} validates it" if (keep.action == "proposed experiment").any()
                else "the data does not support a change")
         assumed = "plan_from_config" not in res.ads_avg or not res.ads_avg.plan_from_config.all()
-        do.append(f"Ads: keep planned budgets for the week of {coming_week(cfg).date()}: {budgets} a week "
-                  + ("(assumed plan = recent average spend; enter the real plan in tool/config.yaml) " if assumed else "")
-                  + f"({why}).")
+        do.append(f"Ads: keep planned budgets for the week of {coming_week(cfg).date()}: {budgets} a week, because {why}."
+                  + (" These plans are each market's recent average spend until the real plans are entered." if assumed else ""))
     for (a, t), gg in rest.drop(index=keep.index).groupby(["action", "target"], sort=False):
         who = "all markets" if len(gg) == len(ads) else f"markets {names(gg.market_id)}"
         lead = {schedule_action(cfg): "follow the test schedule", "change ads budget": "change the ads budget",
@@ -1613,27 +1612,23 @@ def action_summary(res, cfg) -> dict:
     sch = load_schedule(cfg)
     sched_first, sched_last = (sch.week.min(), sch.week.max()) if sch is not None else (None, None)
     vv = cfg.get("_value")
-    if cfg.get("V") is None and vv is not None:
+    note = ""
+    if cfg.get("V") is None and vv is not None:      # a note, not an open input: the estimate is in use
         ve = vv.groupby(level=1).apply(lambda g: (g.V_est * g.repeat_rate).sum() / g.repeat_rate.sum())
-        ask.append(f"Value after day 30 is estimated, not measured: monthly margin of an engaged customer from this file x "
-                   f"{float(vv.L.iloc[0]):g} engaged months (ASSUMPTION, benchmarked on published retention; range "
-                   f"{float(vv.L_low.iloc[0]):g}-{float(vv.L_high.iloc[0]):g}). That is about "
-                   + ", ".join(f"EUR {v:,.0f} per {c.lower()} activated user" for c, v in ve.items())
-                   + ". Replace engaged_months_after_day30 with your own retention data when you have it; rows that flip "
-                   "inside the range are labelled scenarios.")
+        note = (f"Value after day 30 is estimated, not measured: the monthly margin of an engaged customer from this file x "
+                f"{float(vv.L.iloc[0]):g} engaged months (ASSUMPTION, benchmarked on average retention rate for delivery "
+                f"platforms; range {float(vv.L_low.iloc[0]):g}-{float(vv.L_high.iloc[0]):g}). That is about "
+                + " and ".join(f"EUR {v:,.0f} per {c.lower().replace(' ads', '')} activated user" for c, v in ve.items())
+                + ". Rows whose answer changes inside that range are labelled scenarios.")
     elif cfg.get("V") is None:
         ask.append("Ask finance for V, the value of an activated user after day 30, before the readout: the test's go/no-go "
                    "measure D(V) depends on it." if cfg.get("experiment_status") == "running" else
                    "Ask finance for V, the value of an activated user after day 30. Paid tier choices and whether an ads cut "
                    "pays off depend on it (the ads and tier rows show the break-even V where the data gives one).")
-    if cfg.get("tier_assignment_random", "unknown") != "yes" and cfg.get("experiment_status") != "running":
-        ask.append("Ask ops how discount tiers are assigned. Tier advice from this file stays a scenario until it is confirmed random.")
-    if cfg.get("experiment_status") == "not_started" and not cfg.get("test_owner"):
-        ask.append(f"Name the {name} owner (test_owner in tool/config.yaml) before the test starts.")
     if (cfg.get("experiment_status") == "not_started" and len(res.ads_avg) and "plan_from_config" in res.ads_avg
             and not res.ads_avg.plan_from_config.all()):
-        ask.append("Enter each market's planned weekly ads budget (planned_budget in tool/config.yaml). Until then the plan is "
-                   "assumed to be the market's recent average spend.")
+        ask.append("Enter each market's planned weekly ads budget in the settings. Until then the plan is assumed to be the "
+                   "market's recent average spend.")
     if status == "not_started" and sched_first is not None and coming_week(cfg) >= sched_first and (sched_last is None or coming_week(cfg) <= sched_last):
         ask.append(f"The {name} is scheduled to be running: set experiment_status to running in tool/config.yaml.")
     if status == "read_out":
@@ -1653,7 +1648,7 @@ def action_summary(res, cfg) -> dict:
                 + (f" ({age} weeks behind the run date)" if age else "") + f". Tier comparisons use the last {n_w} complete weeks"
                 + (f" (fewer than {cfg['window_warn_below']}, so intervals and flip rates are crude)" if n_w < cfg["window_warn_below"] else "")
                 + ".")
-    return {"do": do, "says": says, "ask": ask, "data": data}
+    return {"do": do, "says": says, "ask": ask, "note": note, "data": data}
 
 
 # =============================================================================================

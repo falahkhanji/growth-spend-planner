@@ -17,7 +17,7 @@ It never hides a problem. If a check fails, the affected recommendation is withh
 2. In the left panel, upload this week's cohort file or files.
 3. Check the run date. It defaults to today.
 4. Read the page from the top:
-   - **What to do this week:** the actions in priority order (a stale-file warning and stops first, then the ads budget per market, then tiers, then what is withheld and why). Below it, **What the data says:** each lever's evidence-based action, its label and its weekly size. Then the open inputs that would unlock more advice. All of it is built only from the recommendation rows and the settings.
+   - **What to do this week:** the actions in priority order (a stale-file warning and stops first, then the ads budget per market, then tiers, then what is withheld and why). Below it, **What the data says:** each lever's evidence-based action, its label and its weekly size. Then the open inputs that would unlock more advice, and a note on how value after day 30 is estimated. All of it is built only from the recommendation rows and the settings.
    - **The validation line:** green (all checks passed), yellow (warnings, with how many recommendations they withhold) or red (a check failed: don't act on the affected rows).
    - **Trend per market:** interactive charts. Pick the metric (30-day CP per signup, 14-day activation, signups, paid ad spend), the markets and the channels. Hover for values, click a channel in the legend to highlight it, and drag or scroll to zoom the weeks (double-click resets).
    - **Recommendations:** the full tables with evidence, assumptions and the rule applied.

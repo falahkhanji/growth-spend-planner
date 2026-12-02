@@ -22,10 +22,24 @@ ICON = {"pass": "✅", "info": "ℹ️", "warn": "⚠️", "fail": "⛔"}
 C_ORG, C_PAID, INK2 = "#257de0", "#f47230", "#666666"
 
 st.set_page_config(page_title="Weekly growth spend planner", layout="wide")
+
+
+def pretty(df):
+    """Readable column names for the detail tables (market_id -> Market id, cp_per_signup -> Cp per signup)."""
+    names = {"market_id": "Market", "acquisition_channel": "Channel", "cp_per_signup": "30-day CP per signup",
+             "value_per_signup": "Value per signup", "W": "Value per repeater after day 30 (EUR)",
+             "W_low": "Value per repeater (low)", "W_high": "Value per repeater (high)", "V_est": "Value per activated user (EUR)",
+             "L": "Engaged months", "L_low": "Engaged months (low)", "L_high": "Engaged months (high)",
+             "gmv_one_order_user": "30-day GMV, one-order user", "gmv_repeater": "30-day GMV, repeater",
+             "m_low": "Monthly margin, engaged customer (low)", "m_high": "Monthly margin (high)", "m_mid": "Monthly margin (used)",
+             "margin_rate": "Margin before growth spend", "plan_from_config": "Plan entered",
+             "marginal_cp_per_extra_eur_discount": "Marginal 30-day CP per extra EUR of discount",
+             "avg_ad_cost_per_paid_activation": "Ad cost per paid activation", "best_tier_flip_rate": "Best tier changes in (share of resamples)"}
+    out = df.rename(columns=lambda c: names.get(c, str(c).replace("_", " ").capitalize()))
+    if "Market" in out:
+        out["Market"] = out["Market"].astype(str).str.replace("_", " ")
+    return out
 st.title("Weekly growth spend planner: ads budget and first-order discounts")
-st.caption("Load the latest cohort file in the sidebar. For each market and channel the tool says what the data supports "
-           "(with its evidence, size and assumptions) and what to do this week, and says when it can't recommend anything. "
-           "Every rule and threshold is in tool/config.yaml and tool/logic.py.")
 
 # ---------------- inputs ----------------
 with st.sidebar:
@@ -33,6 +47,9 @@ with st.sidebar:
     uploads = st.file_uploader("Cohort file(s): a full history, or a history plus an appended week (xlsx or csv)",
                                type=["xlsx", "csv"], accept_multiple_files=True)
     use_sample = st.checkbox("Use the bundled sample file instead", value=not uploads)
+    if use_sample or not uploads:
+        st.caption("The sample file ends with the 29 Jun 2026 cohort. To see a week when it was current, set the run date "
+                   "below to 8 Aug 2026.")
     st.header("2. Run date")
     as_of = st.date_input("Recommendations are for the week after this date", value=pd.Timestamp.today())
     st.caption("Maturity (which weeks count for 30-day metrics) is measured from this date.")
@@ -57,13 +74,22 @@ if len(rep.restatements):
 res = logic.run_pipeline(sources, cfg, STATE, save_history=False)
 
 with st.sidebar:
-    st.header("3. Settings in use (read-only)")
-    st.write(f"**Experiment status:** {cfg['experiment_status']}")
-    st.write(f"**V (after-day-30 value):** {cfg['V'] if cfg['V'] is not None else 'not set → 30-day only'}")
-    st.write(f"**Tier assignment random:** {cfg['tier_assignment_random']}")
+    st.header("3. Settings in use")
+    status_txt = {"not_started": "not started", "running": "running", "read_out": "read out"}
+    st.write(f"**{logic.exp_name(cfg)}:** {status_txt.get(cfg['experiment_status'], cfg['experiment_status'])}")
+    vm = res.artefacts.get("value_model") if res.artefacts else None
+    if cfg["V"] is not None:
+        v_txt = f"EUR {cfg['V']:g} per activated user (set)"
+    elif vm is not None:
+        v_txt = (f"estimated: {float(vm.L.iloc[0]):g} engaged months after day 30 "
+                 f"(range {float(vm.L_low.iloc[0]):g}–{float(vm.L_high.iloc[0]):g}, ASSUMPTION)")
+    else:
+        v_txt = "not set (30-day value only)"
+    st.write(f"**Value after day 30:** {v_txt}")
+    st.write(f"**Tiers confirmed randomly assigned:** {cfg['tier_assignment_random']}")
     with st.expander("All settings"):
         st.json({k: v for k, v in cfg.items() if not str(k).startswith("_")})
-    st.caption("Edit tool/config.yaml to change these, then rerun.")
+    st.caption("Settings are read from tool/config.yaml.")
 
 # ---------------- 1. what to do this week (top) ----------------
 summ = logic.action_summary(res, cfg)
@@ -76,6 +102,8 @@ with st.container(border=True):
         st.markdown("**What the data says** (labelled; sized per week)\n" + "\n".join(f"- {t}" for t in summ["says"]))
     if summ["ask"]:
         st.markdown("**Open inputs that unlock advice**\n" + "\n".join(f"- {t}" for t in summ["ask"]))
+    if summ.get("note"):
+        st.markdown(f"*Note: {summ['note']}*")
     if summ["data"]:
         st.caption(summ["data"] + " The full tables and their evidence are under Recommendations below.")
 
@@ -151,24 +179,31 @@ else:
 # ---------------- 3. recommendations ----------------
 st.header("Recommendations")
 recs = res.recs
-st.caption("Each row gives two answers. **What the data says** (data_says, data_label) is the evidence-based action and how "
-           "sure it is: *supported by evidence* (the rule's conditions hold and the answer is the same with the latest complete "
-           "week removed), *emerging, not yet stable* (the answer changed when that week was removed: wait a week), *scenario "
-           "needing validation* (it rests on an untested assumption, named in the assumptions column; the proposed experiment "
-           "column says how to test it), *withheld* (the data can't support a recommendation; the rule column says why), or, "
-           "while the test runs, *test protocol* (the test measures this lever, so no observational advice is given). "
-           "Ads sizes are illustrative central estimates from observational data, not forecasts. "
-           "**This week** (action, target, confidence) is what to do now; it differs when the experiment's protocol or a stale "
-           "file overrides the data, and the sizing column then says what holding costs. Anything not from the file is marked "
-           "ASSUMPTION.")
-cols = ["market_id", "acquisition_channel", "data_says", "data_label", "action", "target", "confidence", "sizing",
-        "evidence", "assumptions", "proposed_experiment", "uncertainty", "comparison", "stability", "changed_since_last_run",
-        "labels", "rule_applied"]
+st.caption("Each row gives two answers. **What the data says** is the evidence-based action, with a label: *supported by "
+           "evidence* (the rule's conditions hold, and the answer is the same with the latest complete week removed), *emerging, "
+           "not yet stable* (that answer changed: wait a week), *scenario needing validation* (it rests on an untested "
+           "assumption, named under Assumptions, and Proposed experiment says how to test it) or *withheld* (the data can't "
+           "support a recommendation; Rule applied says why). **This week** is what to do now. It differs when the experiment's "
+           "protocol or an out-of-date file overrides the data, and Weekly size then says what holding costs. Ads sizes are "
+           "illustrative estimates from observational data, not forecasts. Anything not from the file is marked ASSUMPTION.")
+COLS = {"market_id": "Market", "acquisition_channel": "Channel", "data_says": "What the data says", "data_label": "Label",
+        "action": "This week", "target": "This week: detail", "confidence": "This week: basis", "sizing": "Weekly size",
+        "evidence": "Evidence", "assumptions": "Assumptions", "proposed_experiment": "Proposed experiment",
+        "uncertainty": "Uncertainty", "comparison": "Compared with", "stability": "Stability check",
+        "changed_since_last_run": "Changed since last run", "labels": "Value basis", "rule_applied": "Rule applied"}
+
+
+def show(rows):
+    t = rows[[c for c in COLS if c in rows]].rename(columns=COLS)
+    t["Market"] = t["Market"].astype(str).str.replace("_", " ")
+    st.dataframe(t, width="stretch", hide_index=True)
+
+
 st.subheader("Ads budget (one per market)")
 st.caption(logic.ADS_CAVEAT)
-st.dataframe(recs[recs.level.str.startswith("ads")][[c for c in cols if c in recs]], width="stretch", hide_index=True)
+show(recs[recs.level.str.startswith("ads")])
 st.subheader("Discount tier (one per market and channel)")
-st.dataframe(recs[recs.level == "discount tier"][[c for c in cols if c in recs]], width="stretch", hide_index=True)
+show(recs[recs.level == "discount tier"])
 
 c1, c2 = st.columns(2)
 with c1:
@@ -188,30 +223,39 @@ with c2:
 if len(res.guardrails):
     st.header("Experiment guardrails")
     st.caption("A stop fires when a metric is beyond its threshold for 2 weeks in a row, counted from the first test week. "
-               "It stays in force until guardrail_resumed in tool/config.yaml gives the market a resume date.")
-    st.dataframe(res.guardrails, width="stretch", hide_index=True)
+               "It stays in force until a resume date is set for the market in the settings.")
+    st.dataframe(pretty(res.guardrails), width="stretch", hide_index=True)
 
 # ---------------- 4. metrics ----------------
-with st.expander("Metrics behind the recommendations (trailing window of mature weeks)"):
+with st.expander("Metrics behind the recommendations (last complete weeks)"):
     st.caption(logic.LOADED_COST_NOTE)
-    st.dataframe(res.metrics.drop(columns=["fully_loaded_cost_note"], errors="ignore").round(3), width="stretch", hide_index=True)
-    st.dataframe(res.bootstrap.round(3), width="stretch", hide_index=True)
+    st.markdown("**Per market, channel and tier**")
+    st.dataframe(pretty(res.metrics.drop(columns=["fully_loaded_cost_note"], errors="ignore").round(3)), width="stretch", hide_index=True)
+    st.markdown("**Best tier and how stable it is (resampled weeks)**")
+    st.dataframe(pretty(res.bootstrap.round(3)), width="stretch", hide_index=True)
     if res.pooled_ads:
-        st.write("Ads evidence:", res.pooled_ads.get("source"),
-                 f"marginal EUR {res.pooled_ads['marginal_cost']:.0f} per paid activation" if res.pooled_ads.get("available") else "")
+        st.markdown(f"**Ads evidence** ({res.pooled_ads.get('source')})"
+                    + (f": an extra paid activation costs about EUR {res.pooled_ads['marginal_cost']:.0f} in ads at the margin."
+                       if res.pooled_ads.get("available") else "."))
         if res.pooled_ads.get("slopes"):
-            st.dataframe(pd.DataFrame([{"outcome per extra EUR 1 of weekly ads": k, "estimate": v[0], "low (95%)": v[1], "high (95%)": v[2]}
-                                       for k, v in res.pooled_ads["slopes"].items()]).round(4), width="stretch", hide_index=True)
-    st.dataframe(res.ads_avg.round(1), width="stretch")
+            lbl = {"total_cp": "Total 30-day CP (EUR)", "paid_act": "Paid activations", "total_act": "Net activations (paid + organic)",
+                   "paid_rep": "Paid repeaters", "total_rep": "Net repeaters (paid + organic)"}
+            st.dataframe(pd.DataFrame([{"Change per extra EUR 1 of weekly ads": lbl.get(k, k), "Estimate": v[0], "Low (95%)": v[1],
+                                        "High (95%)": v[2]} for k, v in res.pooled_ads["slopes"].items()]).round(4),
+                         width="stretch", hide_index=True)
+    st.markdown("**Ads per market**")
+    st.dataframe(pretty(res.ads_avg.round(1).reset_index()), width="stretch", hide_index=True)
+    vm_ = res.artefacts.get("value_model") if res.artefacts else None
+    if vm_ is not None:
+        st.markdown("**Value after day 30 (monthly margin of an engaged customer from the file x engaged months, ASSUMPTION)**")
+        st.dataframe(pretty(vm_.round(2).reset_index()), width="stretch", hide_index=True)
 
 # ---------------- 5. validation details (last; opens by itself when a check fails) ----------------
 with st.expander("Validation details" + (f": {len(fails)} failed" if fails else ""), expanded=bool(fails)):
-    st.dataframe(pd.DataFrame([{"": ICON[c.status], "check": c.name, "status": c.status, "detail": c.detail} for c in res.checks]),
+    st.dataframe(pd.DataFrame([{"": ICON[c.status], "Check": c.name, "Status": c.status, "Detail": c.detail} for c in res.checks]),
                  width="stretch", hide_index=True)
     for w in res.warnings:
         st.warning(w)
     if "tier_integrity" in res.artefacts and len(res.artefacts["tier_integrity"]):
         st.caption("Tier integrity details")
-        st.dataframe(res.artefacts["tier_integrity"], width="stretch")
-
-st.caption(f"Experiment: {logic.exp_name(cfg)} (ID {cfg.get('experiment_id') or '-'}), status {cfg['experiment_status']}.")
+        st.dataframe(pretty(res.artefacts["tier_integrity"]), width="stretch", hide_index=True)
