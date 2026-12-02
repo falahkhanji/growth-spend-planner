@@ -25,7 +25,7 @@ Each answer carries a label:
 ## Run it
 
 **Hosted (recommended for the marketing lead):**
-1. Open the link.
+1. Open the app link from whoever hosts it (an analyst, or the team's approved host). No deployed URL is published here yet.
 2. Upload this week's cohort file in the left panel.
 3. Check the run date.
 
